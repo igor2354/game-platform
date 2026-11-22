@@ -115,7 +115,7 @@ func _ready() -> void:
 	overlay.settings = gun.tuning
 	overlay.defaults = gun.tuning.duplicate(true)
 	overlay.params = CoreShootingSettings.PARAMS
-	overlay.groups = ["Оружие","От бедра","Прицел","Отдача","Звук","Урон","Магазин","Разброс в движении","Импакт","Вспышка","Трассеры"]
+	overlay.groups = ["Оружие","От бедра","Прицел","Отдача","Звук","Урон","Магазин","Разброс в движении","Разброс 3D","Импакт","Вспышка","Трассеры"]
 	overlay.heading_text = "ОРУЖИЕ 3D · F4"
 	overlay.settings_path = stage.shooting_settings_path
 	layer.add_child(overlay)

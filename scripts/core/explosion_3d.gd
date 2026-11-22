@@ -60,10 +60,19 @@ func detonate():
    var parent=physical.get_parent()
    while parent and not parent is CharacterBody3D: parent=parent.get_parent()
    if parent: body=parent
-  if not body is PhysicsBody3D or body==source or seen.has(body.get_instance_id()): continue
-  seen[body.get_instance_id()]=true
+  if not body is PhysicsBody3D or body==source: continue
   var point=surface_point(physical)
   var distance=point.distance_to(global_position)*U
+  # A falling actor can overlap the query with several physical bones. Use
+  # the nearest surface, independent of the physics server's hit order.
+  var key=body.get_instance_id()
+  if seen.has(key) and seen[key].distance<=distance: continue
+  seen[key]={"body":body,"physical":physical,"point":point,"distance":distance}
+ for candidate in seen.values():
+  var body=candidate.body
+  var physical=candidate.physical
+  var point=candidate.point
+  var distance=candidate.distance
   var main=strength_at(distance)
   var wave=clampf(1-distance/maxf(1,tuning.explosion_shockwave_radius),0,1) if tuning.explosion_shockwave_enabled else 0.0
   var outer=distance>=tuning.explosion_radius
@@ -78,7 +87,11 @@ func detonate():
  for contact in contacts:
   var body=contact.body
   var weight=maxf(contact.main,contact.wave) if contact.character else contact.main
-  var direction=(body.global_position+Vector3.UP*(.8 if contact.character else 0)-global_position).normalized()
+  var center=body.global_position+Vector3.UP*(.8 if contact.character else 0)
+  if contact.character:
+   var rag=body.model.death_ragdoll if "model" in body else body.get_node("ZombieVisual").ragdoll
+   if rag.active: center=rag.bodies[0].global_position
+  var direction=(center-global_position).normalized()
   if direction==Vector3.ZERO: direction=Vector3.UP
   var damage=tuning.explosion_damage*contact.main
   affected[body.get_instance_id()]=weight

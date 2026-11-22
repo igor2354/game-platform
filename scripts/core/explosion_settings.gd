@@ -101,6 +101,7 @@ func snapshot() -> CoreExplosionSettings:
 	return result
 
 @export var grenades_enabled := true
+@export var grenades_infinite := false
 @export var grenade_trajectory_enabled := true
 @export var grenade_impact_enabled := true
 @export var grenade_starting_count := 5.0

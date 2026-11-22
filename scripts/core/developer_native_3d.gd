@@ -52,6 +52,15 @@ func _ready() -> void:
  developer_mode = CoreDeveloperMode.new()
  developer_mode.lab = self
  layer.add_child(developer_mode)
+ var bullet_page := preload("res://scripts/core/bullet_time_panel_3d.gd").new()
+ bullet_page.name = "Замедление времени 3D"
+ bullet_page.manager = stage.bullet_time
+ developer_mode.player_tabs.add_child(bullet_page)
+ var damage_page := preload("res://scripts/core/anatomical_damage_panel_3d.gd").new()
+ damage_page.name = "Повреждения 3D"
+ damage_page.settings = stage.anatomical_settings
+ damage_page.settings_path = stage.anatomical_settings_path
+ developer_mode.player_tabs.add_child(damage_page)
  get_viewport().size_changed.connect(func(): developer_mode.size = get_viewport().get_visible_rect().size)
  var workspace_content := developer_mode.panel.get_child(0)
  var workspace_scroll := ScrollContainer.new()

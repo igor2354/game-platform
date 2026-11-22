@@ -42,9 +42,11 @@ func _ready() -> void:
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
- var segments := [["pelvis","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
+ # Genesis pelvis and spine1 are siblings under hip. A physical pelvis alone
+ # leaves the entire upper body disconnected from the legs.
+ var segments := [["hip","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
  for prefix in ["r_","l_"]:
-  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.5,.05],[prefix+"thigh",prefix+"shin",6,.085],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
+  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.2,.05],[prefix+"hand",prefix+"mid3",.3,.04],[prefix+"thigh",prefix+"shin",6,.12],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
  death_ragdoll.prepare(rig,segments)
 func _joint(name: String) -> Vector3:
  return rig.get_bone_global_pose(indices[name]).origin
@@ -248,7 +250,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  grenade_hands(delta)
 
 func grenade_hands(dt: float) -> void:
- var controller=get_parent().grenades
+ var controller=get_parent().grenades if "grenades" in get_parent() else null
  var wanted=controller!=null and controller.busy()
  grenade_blend=move_toward(grenade_blend,1.0 if wanted else 0.0,dt*7)
  if grenade_blend<=0 or not controller: return

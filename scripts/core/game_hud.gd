@@ -278,7 +278,7 @@ func read_data() -> Dictionary:
  var grenades: Variant=null
  var held:=false
  if "grenades" in player and is_instance_valid(player.grenades):
-  grenades=player.grenades.count
+  grenades="∞" if player.grenades.tuning.grenades_infinite else player.grenades.count
   held=player.grenades.preparing()
  var gadgets: Variant=stage.get_hud_gadgets() if stage.has_method("get_hud_gadgets") else null
  return {"health":player.health,"max_health":player.maximum_health(),"stamina":fraction,"stamina_seconds":fraction*player.tuning.sprint_duration,"stamina_duration":player.tuning.sprint_duration,"stamina_enabled":player.tuning.sprint_enabled,"weapon_id":id,"weapon":CATALOG.WEAPONS[CATALOG.index_for(id)].name if id!="" else "Нет оружия","magazine":mag,"capacity":capacity,"reserve":reserve,"total":mag+reserve,"reloading":gun.reload_left>0 if native else gun.reloading,"grenades":grenades,"held_grenade":held,"gadgets":gadgets}

@@ -6,6 +6,7 @@ signal return_to_menu_requested
 @export var camera_settings_path := CoreCameraSettings.SAVE_PATH
 @export var zombie_settings_path := CoreZombieSettings.SAVE_PATH
 @export var ragdoll_settings_path := CoreRagdollSettings.SAVE_PATH
+@export var anatomical_settings_path := "user://core_anatomical_damage_3d.cfg"
 @onready var geometry = $Geometry
 @onready var player = $Player
 @onready var camera: Camera3D = $Camera
@@ -27,9 +28,16 @@ var map_panel: PanelContainer
 var game_hud: Control
 var developer: Node
 var combat: Node3D
+var bullet_time: CoreBulletTime3D
+var anatomical_settings: Resource
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("1c252d"))
+	if not InputMap.has_action("core_bullet_time"):
+		InputMap.add_action("core_bullet_time")
+		var bullet_key := InputEventKey.new()
+		bullet_key.physical_keycode = KEY_V
+		InputMap.action_add_event("core_bullet_time", bullet_key)
 	for action in {"core_left":[KEY_A,KEY_LEFT],"core_right":[KEY_D,KEY_RIGHT],"core_up":[KEY_W,KEY_UP],"core_down":[KEY_S,KEY_DOWN],"core_jump":[KEY_SPACE],"core_walk":[KEY_CTRL],"core_sprint":[KEY_SHIFT],"core_crouch":[KEY_C],"core_dash":[KEY_ALT],"core_reset":[KEY_F8],"core_interact":[KEY_E],"core_pause":[KEY_ESCAPE]}:
 		if not InputMap.has_action(action): InputMap.add_action(action)
 		for key in {"core_left":[KEY_A,KEY_LEFT],"core_right":[KEY_D,KEY_RIGHT],"core_up":[KEY_W,KEY_UP],"core_down":[KEY_S,KEY_DOWN],"core_jump":[KEY_SPACE],"core_walk":[KEY_CTRL],"core_sprint":[KEY_SHIFT],"core_crouch":[KEY_C],"core_dash":[KEY_ALT],"core_reset":[KEY_F8],"core_interact":[KEY_E],"core_pause":[KEY_ESCAPE]}[action]:
@@ -78,8 +86,13 @@ func _ready() -> void:
 	ragdoll_overlay.settings_path = ragdoll_settings_path
 	ragdoll_overlay.heading_text = "РЭГДОЛЛ 3D · F10"
 	layer.add_child(ragdoll_overlay)
+	anatomical_settings = preload("res://scripts/core/anatomical_damage_settings_3d.gd").new()
+	if load_user_settings: anatomical_settings.load_saved(anatomical_settings_path)
 	combat = preload("res://scripts/core/polygon_3d_combat.gd").new()
 	add_child(combat)
+	bullet_time = CoreBulletTime3D.new()
+	add_child(bullet_time)
+	combat.gun.impact_resolved.connect(_bullet_time_impact)
 	player.grenades = preload("res://scripts/core/grenade_controller_3d.gd").new()
 	player.grenades.stage = self
 	add_child(player.grenades)
@@ -99,6 +112,11 @@ func _ready() -> void:
 	update_camera(1.0)
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if event.is_action("core_bullet_time") and not event.is_echo():
+		if event.is_pressed() and not paused and not (is_instance_valid(developer) and developer.developer_mode.enabled): bullet_time.begin_manual()
+		elif not event.is_pressed(): bullet_time.release_manual()
+		get_viewport().set_input_as_handled()
+		return
 	if not event.is_pressed() or event.is_echo(): return
 	if is_instance_valid(developer) and developer.handle_key(event):
 		get_viewport().set_input_as_handled()
@@ -107,6 +125,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.physical_keycode == KEY_TAB: inspection = not inspection
 	if event.physical_keycode == KEY_ESCAPE:
 		paused = not paused
+		if paused: bullet_time.cancel()
 		player.set_physics_process(not paused)
 	if event.physical_keycode == KEY_E:
 		var pairs := [[-80.0,-6320.0],[400.0,5720.0],[-6320.0,-80.0],[5720.0,400.0]]
@@ -123,13 +142,31 @@ func _process(dt: float) -> void:
 	update_camera(dt)
 	hud.text = "ПОЛИГОН 3D · %s · %.2f м/с · Спринт %.1f / %.1f\nA/D · Ctrl ходьба · Shift спринт · C присед/подкат · Alt дэш · W/S лестница\nSpace прыжок/подъём · F3 движение · F5 камера · F10 рэгдолл · Tab ракурс · E переход · F8 старт%s" % [player.mode,absf(player.velocity.x),player.reserve*player.tuning.sprint_duration,player.tuning.sprint_duration," · ПАУЗА" if paused else ""]
 
+func _bullet_time_impact(hit: Dictionary, _direction: Vector3, damage: float, target_hit: bool, killed: bool) -> void:
+	if not target_hit or damage <= 0.0: return
+	# A lethal hit has a meaningful physical reaction; ordinary headshots do not qualify.
+	var victim: Object = hit.collider.get_meta("damage_owner") if hit.collider.has_meta("damage_owner") else hit.collider
+	if not killed or not victim in combat.enemies: return
+	var high_hit: bool = hit.position.y > victim.global_position.y + 1.25
+	if bullet_time.request("critical_head" if high_hit else "critical_body", "Смертельное попадание"):
+		bullet_time.trigger_hitstop()
+
+func reset_bullet_time() -> void:
+	if is_instance_valid(bullet_time): bullet_time.cancel()
+
 func update_camera(dt: float) -> void:
 	camera.position -= camera_effect_offset
 	camera_effect_offset = Vector3.ZERO
 	if not camera_settings.camera_enabled: return
 	look_direction = move_toward(look_direction,player.facing,2*dt/maxf(.001,camera_settings.look_turn_duration))
 	var zoom := maxf(.1,camera_settings.zoom)
-	var center: Vector3 = player.position + player.render_offset + Vector3((camera_settings.offset_x+look_direction*camera_settings.look_ahead)/geometry.U/zoom,-camera_settings.offset_y/geometry.U/zoom,0)
+	var follow_position: Vector3 = player.position + player.render_offset
+	if camera_settings.camera_follow_ragdoll and player.model.death_ragdoll.active:
+		for body in player.model.death_ragdoll.bodies:
+			if body.bone_name == "hip":
+				follow_position = body.global_position
+				break
+	var center: Vector3 = follow_position + Vector3((camera_settings.offset_x+look_direction*camera_settings.look_ahead)/geometry.U/zoom,-camera_settings.offset_y/geometry.U/zoom,0)
 	if camera_settings.limit_to_level:
 		var half_width: float = get_viewport().get_visible_rect().size.x*.5/geometry.U/zoom
 		var left: float = -6500/geometry.U+half_width
@@ -145,6 +182,7 @@ func update_camera(dt: float) -> void:
 		camera.position.x = (clampf(camera.position.x-offset.x,left,right) if left<=right else 300.0/geometry.U)+offset.x
 	camera.look_at(camera.position-offset)
 	camera.size = get_viewport().get_visible_rect().size.y/geometry.U/maxf(.1,camera_settings.zoom)
+	if is_instance_valid(bullet_time): camera.size *= 1.0 - bullet_time.camera_zoom * (1.0 - bullet_time.current_scale)
 	if is_instance_valid(combat) and not paused:
 		if not combat.gun.tuning.recoil_enabled:
 			camera_kick = Vector2.ZERO

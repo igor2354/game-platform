@@ -26,6 +26,16 @@ func run():
  stage.combat.gun.tuning.sound_enabled=false
  for enemy in stage.combat.enemies: enemy.set_test_frozen(true)
  check(c.count==5,"same starting inventory")
+ tuning.grenades_infinite=true
+ c.count=0
+ check(c.prepare() and c.count==0,"infinite grenades prepare from empty stock")
+ check(c.holster() and c.count==0,"holstering infinite grenade preserves stock")
+ tuning.grenades_infinite=false
+ c.refill()
+ check(c.prepare() and c.count==4,"finite grenade reserves one unit")
+ tuning.grenades_infinite=true
+ check(c.holster() and c.count==5,"switching to infinite while held returns reserved unit")
+ tuning.grenades_infinite=false
  check(c.prepare(),"prepare grenade")
  var grenade=c.held_grenade
  check(not grenade.fuse_started and c.count==4,"T reserves grenade without lighting fuse")
@@ -164,6 +174,21 @@ func run():
  check(player.has_node("BlastRecovery") and player.model.death_ragdoll.active,"invulnerability still permits physical knockdown")
  await frames(600)
  check(player.health>0 and not player.model.death_ragdoll.active and not player.has_node("BlastRecovery"),"survivor recovers only after settling on clear ground")
+ stage.camera_settings.follow_speed=0
+ player.set_current_health(0)
+ await frames(5)
+ var hip: PhysicalBone3D
+ for body in player.model.death_ragdoll.bodies:
+  if body.bone_name=="hip": hip=body
+ check(hip!=null,"physical hip available for camera tracking")
+ if hip:
+  hip.linear_velocity=Vector3(7,0,0)
+  await frames(20)
+  stage.update_camera(1.0/60)
+  var tracked=stage.camera.position.x
+  stage.camera_settings.camera_follow_ragdoll=false
+  stage.update_camera(1.0/60)
+  check(absf((tracked-stage.camera.position.x)-(hip.global_position.x-player.position.x))<.05 and absf(tracked-stage.camera.position.x)>.1,"camera follows physical body and respects toggle")
  print("GRENADES_3D checks=",checks," failures=",failures)
  stage.queue_free()
  await process_frame

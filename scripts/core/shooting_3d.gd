@@ -93,7 +93,10 @@ func fire(origin: Vector3, direction: Vector3, breech := Vector3.INF) -> bool:
  if not origin.is_finite() or not direction.is_finite() or direction.length_squared()<.000001: return false
  var rounds_before := magazine
  var spread := spread_degrees()
- direction = direction.rotated(Vector3.BACK,deg_to_rad(rng.randf_range(-spread,spread)))
+ if tuning.spread_3d_enabled:
+  direction = preload("res://scripts/core/bullet_spread_3d.gd").sample_direction(direction,spread,tuning,rng)
+ else:
+  direction = direction.rotated(Vector3.BACK,deg_to_rad(rng.randf_range(-spread,spread)))
  if tuning.magazine_enabled: magazine -= 1
  cooldown += 60.0/maxf(1,tuning.rounds_per_minute)
  var exclusions: Array[RID] = []
@@ -150,24 +153,32 @@ func _physics_process(dt: float) -> void:
  for i in range(projectiles.size()-1,-1,-1):
   var bullet: Dictionary = projectiles[i]
   var destination: Vector3 = bullet.position+bullet.velocity*dt
-  var query := PhysicsRayQueryParameters3D.create(bullet.position,destination,1|4|8,bullet.exclude)
+  var query := PhysicsRayQueryParameters3D.create(bullet.position,destination,1|4|8|16,bullet.exclude)
   query.hit_from_inside = true
   var hit := get_world_3d().direct_space_state.intersect_ray(query)
   if not hit.is_empty():
    var damage: float = bullet.damage if tuning.damage_enabled else 0.0
-   var had_health: bool = "health" in hit.collider
-   var previous_health: float = hit.collider.health if had_health else 0.0
-   if hit.collider.has_method("take_projectile_hit"):
-    hit.collider.take_projectile_hit(damage,hit.position,bullet.velocity.normalized())
-   var killed: bool = had_health and previous_health>0 and hit.collider.health<=0
-   var target_hit: bool = had_health and previous_health>0 and hit.collider.has_method("take_projectile_hit")
+   var victim: Object = hit.collider.get_meta("damage_owner") if hit.collider.has_meta("damage_owner") else hit.collider
+   var detached_fragment: bool = hit.collider.get_meta("detached_fragment", false)
+   var had_health: bool = "health" in victim and not detached_fragment
+   var previous_health: float = victim.health if had_health else 0.0
+   if detached_fragment:
+    hit.collider.set_meta("fragment_damage", hit.collider.get_meta("fragment_damage", 0.0) + damage)
+   elif victim.has_method("take_projectile_hit"):
+    if hit.collider != victim and victim.is_zombie:
+     victim.take_projectile_hit(damage,hit.position,bullet.velocity.normalized(),hit.collider)
+    else: victim.take_projectile_hit(damage,hit.position,bullet.velocity.normalized())
+   if hit.collider is RigidBody3D and hit.collider.has_meta("damage_owner"):
+    hit.collider.apply_impulse(bullet.velocity.normalized()*minf(1.5,damage*.025),hit.position-hit.collider.global_position)
+   var killed: bool = had_health and previous_health>0 and victim.health<=0
+   var target_hit: bool = (had_health or detached_fragment) and victim.has_method("take_projectile_hit")
    bullet.distance += bullet.position.distance_to(hit.position)
    bullet.position = hit.position
    bullet.finished = true
    impact_resolved.emit(hit,bullet.velocity.normalized(),damage,target_hit,killed)
    if killed: target_killed.emit(bullet.velocity.normalized())
    if audio and target_hit: audio.impact(killed)
-   hit_registered.emit(hit.collider,hit.position,damage)
+   hit_registered.emit(victim,hit.position,damage)
    projectiles.remove_at(i)
    continue
   bullet.distance += bullet.position.distance_to(destination)

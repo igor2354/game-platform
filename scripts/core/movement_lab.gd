@@ -209,7 +209,7 @@ func _ready() -> void:
 	shooting_overlay.defaults = shooting_defaults
 	shooting_overlay.settings_path = shooting_settings_path
 	shooting_overlay.params = CoreShootingSettings.PARAMS
-	shooting_overlay.groups = ["Оружие","От бедра","Прицел","Отдача","Звук","Урон","Магазин","Разброс в движении","Импакт","Вспышка","Трассеры"]
+	shooting_overlay.groups = ["Оружие","От бедра","Прицел","Отдача","Звук","Урон","Магазин","Разброс в движении","Разброс 3D","Импакт","Вспышка","Трассеры"]
 	shooting_overlay.heading_text = "НАСТРОЙКА СТРЕЛЬБЫ · F4"
 	shooting_overlay.hosted = true
 	overlay_layer.add_child(shooting_overlay)
@@ -1076,7 +1076,7 @@ func _process(delta: float) -> void:
 	telemetry.text += "\nКапсула В×Ш: %s × %s · Спринт: %s · Дэш: %s (%s)" % [CoreWorldUnits.distance(player.world_height()),CoreWorldUnits.distance(player.world_radius()*2),sprint_status,dash_status,CoreWorldUnits.distance(player.last_dash_distance)]
 	var weapon := player.weapon
 	ammo_label.text = "Патроны: %d/%d · Запас: %d%s" % [weapon.magazine_ammo,weapon.capacity(),weapon.reserve_ammo," · ПЕРЕЗАРЯДКА %.0f%%" % (weapon.reload_progress()*100) if weapon.reloading else " · ПУСТО — R" if weapon.magazine_ammo == 0 and weapon.reserve_ammo > 0 else " · НЕТ ПАТРОНОВ" if weapon.magazine_ammo == 0 else ""]
-	ammo_label.text += " · Гранаты: %d · T" % player.grenades.count
+	ammo_label.text += " · Гранаты: %s · T" % ("∞" if player.grenades.tuning.grenades_infinite else str(player.grenades.count))
 	if player.grenades.preparing():
 		ammo_label.text += " · ЗАПАЛ %.1f с · БРОСОК %d%%" % [maxf(0,player.grenades.held_grenade.fuse_left),roundi(player.grenades.power()*100)]
 	ammo_progress.visible = weapon.reloading

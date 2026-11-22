@@ -4,6 +4,7 @@ var host: CharacterBody3D
 var model: Node3D
 var animator: AnimationPlayer
 var ragdoll: Node
+var damage_geometry: Node
 var current := ""
 var was_paused := false
 var resume_after_pause := false
@@ -19,6 +20,18 @@ func _ready() -> void:
  for side in ["L","R"]:
   segments.append_array([["upper_arm_"+side,"forearm_"+side,2,.065],["forearm_"+side,"hand_"+side,1.5,.05],["thigh_"+side,"shin_"+side,6,.085],["shin_"+side,"foot_"+side,4,.06],["foot_"+side,"",1,.05]])
  ragdoll.prepare(skeleton,segments)
+ var source_mesh: MeshInstance3D = model.find_children("*", "MeshInstance3D", true, false)[0]
+ damage_geometry = preload("res://scripts/core/zombie_damage_geometry_3d.gd").new()
+ damage_geometry.name = "DamageGeometry"
+ add_child(damage_geometry)
+ if not damage_geometry.prepare(skeleton, source_mesh):
+  push_error("Zombie geometry partition failed")
+ if host.is_zombie:
+  host.damage_system = preload("res://scripts/core/anatomical_damage_3d.gd").new()
+  host.damage_system.name = "AnatomicalDamage"
+  host.add_child(host.damage_system)
+  host.damage_system.prepare(host, skeleton, damage_geometry, ragdoll)
+  host.damage_system.tuning = host.get_parent().stage.anatomical_settings
  for clip in ["idle","shamble","pursuit","stunned"]:
   animator.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 func _process(_dt: float) -> void:

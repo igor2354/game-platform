@@ -143,6 +143,7 @@ func set_current_health(value: float) -> void:
   collision_mask = 0
 
 func reset() -> void:
+ if get_parent() and get_parent().has_method("reset_bullet_time"): get_parent().reset_bullet_time()
  if is_instance_valid(grenades): grenades.reset_state()
  if has_node("BlastRecovery"): get_node("BlastRecovery").queue_free()
  health = maximum_health()
