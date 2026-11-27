@@ -1,6 +1,7 @@
 class_name CoreMovementLab
 extends Node2D
 signal return_to_menu_requested
+signal restart_level_requested
 
 const SettingsFile := preload("res://scripts/core/settings_file.gd")
 const SettingsFileDialog := preload("res://scripts/core/settings_file_dialog.gd")
@@ -404,7 +405,8 @@ func _set_pause(value: bool) -> void:
 
 func _restart_from_pause() -> void:
 	_set_pause(false)
-	_recover()
+	if restart_level_requested.has_connections(): restart_level_requested.emit()
+	else: _recover()
 
 func _return_from_pause() -> void:
 	_set_pause(false)
@@ -685,6 +687,11 @@ func _input(event: InputEvent) -> void:
 	if transition_active: return
 	if pause_menu and pause_menu.screen.visible:
 		if pause_menu.settings.visible: return
+		if pause_menu.death_mode:
+			if event.is_action_pressed("core_reset") and not event.is_echo():
+				_restart_from_pause()
+				get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("core_pause") and not event.is_echo():
 			_set_pause(false)
 			get_viewport().set_input_as_handled()
@@ -1047,6 +1054,10 @@ func _update_camera(force_snap := false,delta := 0.0) -> void:
 	camera_was_paused = is_paused
 
 func _process(delta: float) -> void:
+	if player.health <= 0 and not transition_active and not pause_menu.screen.visible:
+		pause_menu.open_death()
+	elif player.health > 0 and pause_menu.death_mode:
+		pause_menu.close()
 	if player_scale_readout:
 		player_scale_readout.text = "Применено: %.2f× · запрос: %.2f×\nФизическая высота: %s\n%s" % [player.character_scale(),player.requested_body_scale/player.reference_body_scale(),CoreWorldUnits.distance(player.world_height()),"Ожидание: закончите действие или выйдите из тесного места." if not is_equal_approx(player.body_scale,player.requested_body_scale) else ("Скорости движения ×%.2f. Базовые числа профиля сохраняются." % player.character_scale())]
 	_update_transition(delta)

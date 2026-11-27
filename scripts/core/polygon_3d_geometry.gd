@@ -3,6 +3,8 @@ extends Node3D
 const SOURCE = preload("res://scripts/core/level.gd")
 const SURFACES = preload("res://scripts/core/platform_surfaces.gd")
 const U := 100.97598
+const TERRAIN_DEPTH := 24.0
+const HALF_TERRAIN_DEPTH := TERRAIN_DEPTH * .5
 var ladder_rects: Array[Rect2] = []
 var surface_count := 0
 
@@ -17,17 +19,17 @@ func _ready() -> void:
 		ladder_rects[i].size.x = 51.3
 	var floors: Array[Rect2] = source.floors.duplicate()
 	floors[1].size.x = SOURCE.WIDTH - 1160
-	for rect in floors: box(rect, 2.25, Color("526874"))
+	for rect in floors: box(rect, TERRAIN_DEPTH, Color("526874"))
 	for rect in [Rect2(560,630,110,130), Rect2(800,675,70,85)]:
 		box(rect, 1.25, Color("96724c"))
-	for rect in CoreIndoorLighting.SOLIDS: box(rect, 2.25, Color("526874"))
+	for rect in CoreIndoorLighting.SOLIDS: box(rect, TERRAIN_DEPTH, Color("526874"))
 	for rect in source.platforms:
-		for segment in SURFACES.split(rect, ladder_rects): box(segment, 1.65, Color("508e86"))
+		for segment in SURFACES.split(rect, ladder_rects): box(segment, TERRAIN_DEPTH, Color("508e86"))
 	box(SOURCE.HANGING_BEAM, 1.25, Color("526874"))
 	for polygon in source.slopes: prism(polygon)
 	prism(PackedVector2Array(SOURCE.BARREL_RAMP))
-	box(Rect2(SOURCE.LEFT_BOUND-40,0,40,1200),2.25,Color("526874"))
-	box(Rect2(SOURCE.WIDTH,0,40,1200),2.25,Color("526874"))
+	box(Rect2(SOURCE.LEFT_BOUND-40,0,40,1200),TERRAIN_DEPTH,Color("526874"))
+	box(Rect2(SOURCE.WIDTH,0,40,1200),TERRAIN_DEPTH,Color("526874"))
 	for rect in ladder_rects:
 		for x in [rect.position.x, rect.end.x]:
 			box(Rect2(x-2,rect.position.y-72,4,rect.size.y+72),.08,Color("ab985f"),false,-.45)
@@ -35,10 +37,13 @@ func _ready() -> void:
 			box(Rect2(rect.position.x,y,rect.size.x,2),.08,Color("ab985f"),false,-.45)
 	source.free()
 
-func material(color: Color) -> StandardMaterial3D:
-	var result := StandardMaterial3D.new()
-	result.albedo_color = color
-	result.roughness = .95
+var blocking_materials := {}
+func material(color: Color) -> ShaderMaterial:
+	if blocking_materials.has(color): return blocking_materials[color]
+	var result=ShaderMaterial.new()
+	result.shader=preload("res://shaders/blocking_3d.gdshader")
+	result.set_shader_parameter("base_color",color)
+	blocking_materials[color]=result
 	return result
 
 func box(rect: Rect2, depth: float, color: Color, solid := true, z := 0.0, kind := 3) -> void:
@@ -52,6 +57,7 @@ func box(rect: Rect2, depth: float, color: Color, solid := true, z := 0.0, kind 
 	if solid:
 		var body := StaticBody3D.new()
 		body.set_meta("terra_material",kind)
+		body.set_meta("blocking_visual",visual)
 		body.position = visual.position
 		var shape := CollisionShape3D.new()
 		var geometry := BoxShape3D.new()
@@ -64,36 +70,42 @@ func box(rect: Rect2, depth: float, color: Color, solid := true, z := 0.0, kind 
 func prism(polygon: PackedVector2Array) -> void:
 	var vertices := PackedVector3Array()
 	var triangles := Geometry2D.triangulate_polygon(polygon)
-	for side in [-1.125,1.125]:
+	for side in [-HALF_TERRAIN_DEPTH,HALF_TERRAIN_DEPTH]:
 		for i in range(0,triangles.size(),3):
 			var order := [0,1,2] if side < 0 else [2,1,0]
 			for j in order: vertices.append(point(polygon[triangles[i+j]],side))
 	for i in polygon.size():
 		var a := polygon[i]
 		var b := polygon[(i+1)%polygon.size()]
-		for p in [point(a,-1.125),point(a,1.125),point(b,1.125),point(a,-1.125),point(b,1.125),point(b,-1.125)]:
+		for p in [point(a,-HALF_TERRAIN_DEPTH),point(a,HALF_TERRAIN_DEPTH),point(b,HALF_TERRAIN_DEPTH),point(a,-HALF_TERRAIN_DEPTH),point(b,HALF_TERRAIN_DEPTH),point(b,-HALF_TERRAIN_DEPTH)]:
 			vertices.append(p)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var normals=PackedVector3Array()
+	for i in range(0,vertices.size(),3):
+		var n=(vertices[i+2]-vertices[i]).cross(vertices[i+1]-vertices[i]).normalized()
+		for j in 3: normals.append(n)
+	arrays[Mesh.ARRAY_NORMAL]=normals
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
 	var mat := material(Color("637c63"))
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
 	visual.material_override = mat
 	add_child(visual)
 	var body := StaticBody3D.new()
 	body.set_meta("terra_material",3)
+	body.set_meta("blocking_visual",visual)
 	var shape := CollisionShape3D.new()
 	# These source ramps are convex solids. A hull avoids one-sided triangle
 	# contacts at the bottom seam; visual winding must not define physics.
 	var hull := ConvexPolygonShape3D.new()
 	var hull_points := PackedVector3Array()
 	for p in polygon:
-		hull_points.append(point(p,-1.125))
-		hull_points.append(point(p,1.125))
+		hull_points.append(point(p,-HALF_TERRAIN_DEPTH))
+		hull_points.append(point(p,HALF_TERRAIN_DEPTH))
 	hull.points = hull_points
 	shape.shape = hull
 	body.add_child(shape)

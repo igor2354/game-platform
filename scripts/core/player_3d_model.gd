@@ -23,6 +23,10 @@ var flight_lift := 0.0
 var rendered_lift := 0.0
 var grenade_blend := 0.0
 var transition_left := 0.0
+var weight_lean := 0.0
+var last_horizontal_velocity := 0.0
+var last_fall_speed := 0.0
+var landing_compression := 0.0
 const TRANSITION_TIME := .18
 const SOLE_CLEARANCE := .0174
 const HEIGHT_METERS := 1.75
@@ -117,6 +121,18 @@ func apply_points(points: Dictionary) -> void:
 const REFERENCE = preload("res://resources/core/user_standing/retarget_3d_clips.gd")
 func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if death_ragdoll.active: return
+ var actor: Node = get_parent()
+ if delta > 0 and actor is CharacterBody3D:
+  var body := actor as CharacterBody3D
+  var acceleration: float = (body.velocity.x-last_horizontal_velocity)/delta
+  var wanted_lean := clampf(-acceleration*.006,-.06,.06) if body.is_on_floor() and mode in ["idle","walk","run","sprint"] else 0.0
+  weight_lean = move_toward(weight_lean,wanted_lean,delta*1.3)
+  last_horizontal_velocity = body.velocity.x
+  if mode == "jump": last_fall_speed = maxf(last_fall_speed,-body.velocity.y)
+  elif last_mode == "jump" and body.is_on_floor():
+   landing_compression = clampf(last_fall_speed*.01,.015,.055)
+   last_fall_speed = 0.0
+  landing_compression = move_toward(landing_compression,0.0,delta*.35)
  if delta>0:
   recoil_speed += (-160*recoil_body-22*recoil_speed)*minf(delta,.04)
   recoil_body = clampf(recoil_body+recoil_speed*minf(delta,.04),0,.015)
@@ -181,8 +197,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var source: Dictionary = points.duplicate(true)
  for key in points:
   if not key.ends_with("FootAxis"): points[key] = anchor+(points[key]-origin)*ratio
+ points.Pelvis.y += landing_compression*UNITS_PER_METER
  var torso: Vector2 = (source.Neck-source.Pelvis).normalized()
  if mode in ["run","sprint"]: torso = run_torso(phase,neutral,mode=="sprint")
+ if mode in ["idle","walk","run","sprint"]: torso = torso.rotated(weight_lean)
  points.Neck = points.Pelvis+torso*native_pelvis.distance_to(native_neck)*UNITS_PER_METER
  for side: String in SIDES:
   var prefix: String = SIDES[side]
@@ -318,6 +336,12 @@ func finish_pose(delta: float) -> void:
  for i in rig.get_bone_count():
   var target := rig.get_bone_pose(i)
   if pose_initialized and delta>0: target = rendered_pose[i].interpolate_with(target,weight)
+  if pose_initialized and delta>0 and i in [indices.r_shin,indices.l_shin]:
+   var previous_rotation := rendered_pose[i].basis.orthonormalized().get_rotation_quaternion()
+   var next_rotation := target.basis.orthonormalized().get_rotation_quaternion()
+   var turn := previous_rotation.angle_to(next_rotation)
+   if turn > deg_to_rad(18.0):
+    target.basis = Basis(previous_rotation.slerp(next_rotation,deg_to_rad(18.0)/turn))
   next.append(target)
   rig.set_bone_pose(i,target)
  rendered_pose = next

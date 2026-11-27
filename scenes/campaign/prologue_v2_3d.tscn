@@ -1,0 +1,9 @@
+[gd_scene load_steps=4 format=3]
+[ext_resource type="PackedScene" path="res://scenes/core/polygon_3d.tscn" id="1"]
+[ext_resource type="Script" path="res://scripts/campaign/blocking_3d.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/campaign/blocking_3d_geometry.gd" id="3"]
+[node name="Campaign3D" instance=ExtResource("1")]
+script = ExtResource("2")
+[node name="Geometry" parent="." index="0"]
+script = ExtResource("3")
+map_id = "prologue_v2"

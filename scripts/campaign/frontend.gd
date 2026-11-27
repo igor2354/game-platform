@@ -238,23 +238,24 @@ func launch(campaign: bool, legacy := false) -> void:
 	busy = true
 	stage.hide()
 	var scene_path := "res://scenes/main.tscn" if legacy else "res://scenes/core/polygon_3d.tscn"
-	if campaign: scene_path = "res://scenes/campaign/prologue_v2.tscn" if selected_level == "prologue_v2" else "res://scenes/campaign/prologue.tscn"
-	if campaign and selected_level == "terra": scene_path = "res://scenes/campaign/terra.tscn"
-	if campaign and selected_level == "hub": scene_path = "res://scenes/campaign/hub.tscn"
+	if campaign: scene_path = "res://scenes/campaign/%s_3d.tscn" % selected_level
+
+
 	game = load(scene_path).instantiate()
 	game.return_to_menu_requested.connect(return_to_menu)
+	game.restart_level_requested.connect(restart_current_level)
 	game.load_user_settings = load_user_settings
 	if not test_settings_directory.is_empty():
 		for entry in [["settings_path","movement.cfg"],["shooting_settings_path","shooting.cfg"],["camera_settings_path","camera.cfg"],["zombie_settings_path","zombie.cfg"],["ragdoll_settings_path","ragdoll.cfg"]]:
 			game.set(entry[0],test_settings_directory.path_join(entry[1]))
-	if campaign or legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
+	if legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
 	add_child(game)
-	if campaign or legacy:
+	if legacy:
 		CATALOG.equip(game.player.weapon,selected_weapon)
 		game.shooting_overlay.defaults.apply_values(CATALOG.WEAPONS[CATALOG.index_for(selected_weapon)].values)
 		game.shooting_overlay._sync()
 		game.suppress_mouse_until_release = true
-	if not campaign and not legacy: game.combat.configure_loadout(selected_weapon)
+	if not legacy: game.combat.configure_loadout(selected_weapon)
 	else:
 		var loadout = preload("res://scripts/core/weapon_loadout.gd").new()
 		game.add_child(loadout)
@@ -286,6 +287,20 @@ func return_to_menu() -> void:
 	get_viewport().canvas_transform = Transform2D.IDENTITY
 	show_page("main")
 	busy = false
+
+func restart_current_level() -> void:
+	if busy or not is_instance_valid(game): return
+	busy = true
+	var legacy := game.scene_file_path == "res://scenes/main.tscn"
+	var campaign := game.scene_file_path.begins_with("res://scenes/campaign/")
+	get_tree().paused = false
+	Engine.time_scale = 1
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	game.queue_free()
+	await get_tree().process_frame
+	game = null
+	busy = false
+	launch(campaign,legacy)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(display_panel) and display_panel.visible: return

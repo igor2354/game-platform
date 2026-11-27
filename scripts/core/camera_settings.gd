@@ -7,6 +7,8 @@ const FOG = preload("res://scripts/core/fog_parameters.gd")
 
 const SAVE_PATH := "user://core_camera.cfg"
 const SWITCHES := [
+ ["camera_cutaway_3d","3D: скрывать заслоняющий блокинг","Камера","Вырезает визуальную область перед героем. Коллизии остаются."],
+ ["player_shadow_3d","3D: тень под героем","Камера","Мягкая контактная тень на ближайшей опоре; с высотой ослабевает."],
 	["p1_night_enabled", "Ночной фон · экраны 1–2", "Пролог 1 · Фон", "Ночной лес закреплён на уровне. Камера просматривает его; листья, вода, небо и пожар продолжают анимироваться."],
 	["p1_night_wind_enabled", "Листья: анимация", "Пролог 1 · Фон", "Колебания листвы; стволы и ветви неподвижны. Выключение сохраняет силу и темп."],
 	["p1_night_clouds_enabled", "Облака: анимация", "Пролог 1 · Фон", "Движение облаков; луна остаётся неподвижной. Выключение сохраняет силу и темп."],
@@ -72,7 +74,19 @@ const SWITCHES := [
 @export var forest_water_enabled := true
 
 # Offset and look-ahead use screen pixels, so zoom keeps the chosen framing.
+@export var camera_cutaway_3d := true
+@export var player_shadow_3d := true
+@export var camera_yaw_3d := 7.0
+@export var camera_pitch_3d := 9.0
+@export var camera_distance_3d := 24.0
+@export var camera_cutaway_radius_3d := 1.6
+@export var player_shadow_opacity_3d := .45
 const PARAMS := [
+ ["camera_yaw_3d","3D: угол объёмного ракурса",-30.0,30.0,1.0,"°","Камера"],
+ ["camera_pitch_3d","3D: наклон камеры",0.0,25.0,1.0,"°","Камера"],
+ ["camera_distance_3d","3D: расстояние камеры",16.0,45.0,1.0,"м","Камера"],
+ ["camera_cutaway_radius_3d","3D: область видимости героя",1.0,3.0,.1,"м","Камера"],
+ ["player_shadow_opacity_3d","3D: плотность тени героя",0.0,.8,.05,"×","Камера"],
 	["p1_night_wind_strength","Листья: сила",0.0,3.0,.05,"×","Пролог 1 · Фон"],
 	["p1_night_wind_speed","Листья: темп",0.0,3.0,.05,"×","Пролог 1 · Фон"],
 	["p1_night_clouds_strength","Облака: сила",0.0,3.0,.05,"×","Пролог 1 · Фон"],

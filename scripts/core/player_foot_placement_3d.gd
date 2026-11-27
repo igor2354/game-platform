@@ -93,7 +93,7 @@ func solve(m: Node3D,mode: String,dt: float) -> void:
   var prefix: String = "r_" if i==0 else "l_"
   var current: Vector3 = m.rig.to_global(m._joint(prefix+"foot"))
   var ankle: Vector3 = anchors[i]+normals[i]*(.06443*scale)
-  var target := current.lerp(ankle,weight)
+  var target := current.move_toward(current.lerp(ankle,weight),maxf(.01,dt*3.9))
   var hip: Vector3 = m.rig.to_global(m._joint(prefix+"thigh"))
   var forward := Basis(Vector3.UP,yaws[i])*Vector3(0,-.35,.4)
   m._limb(prefix+"thigh",prefix+"shin",prefix+"foot",m.rig.to_local(hip+forward),m.rig.to_local(target))
