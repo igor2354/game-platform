@@ -47,8 +47,9 @@ func reset_state():
  trigger_held=needs_release
  refill()
 func blocked():
- return stage.paused or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
+ return stage.paused or stage.campaign_controls_locked() or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
 func prepare():
+ if is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed): return false
  if blocked() or not tuning.grenades_enabled or busy() or (count<=0 and not tuning.grenades_infinite) or player.health<=0 or player.climbing or player.parkour.active or player.dash_left>0 or player.slide_left>0 or player.model.death_ragdoll.active: return false
  var gun=stage.combat.gun
  gun.cancel_reload()

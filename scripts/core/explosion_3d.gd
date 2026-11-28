@@ -105,6 +105,7 @@ func detonate():
    var before=body.health
    if player:
     if tuning.explosion_player_damage_enabled: body.take_damage(damage)
+   elif body.has_method("take_explosion_hit"): body.take_explosion_hit(damage,direction,tuning,not contact.outer)
    else: body.take_projectile_hit(damage,contact.point,direction)
    var rag=tuning.explosion_ragdoll_enabled and ((player and not contact.outer) or contact.distance>=tuning.explosion_ragdoll_min_distance)
    if body.get("test_frozen")==true: rag=false
@@ -118,6 +119,9 @@ func detonate():
     stage.combat.gun.impact_resolved.emit({"position":contact.point,"collider":body,"normal":-direction},direction,damage,true,body.health<=0)
   elif body is RigidBody3D:
    body.apply_central_impulse(direction*minf(tuning.explosion_impulse*weight/U,body.mass*tuning.explosion_prop_speed_limit/U))
+   if body.has_method("take_blast_hit"): body.take_blast_hit(damage,tuning.explosion_chain_enabled)
+ if is_instance_valid(stage.get("props_3d")):
+  stage.props_3d.ignite(global_position,tuning.explosion_radius/U)
  if tuning.explosion_audio_enabled:
   var audio=AudioStreamPlayer3D.new()
   audio.stream=CoreCombatAudio.make_stream("explosion")

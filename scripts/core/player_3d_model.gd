@@ -178,7 +178,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var slow: bool = get_parent() is CharacterBody3D and absf(get_parent().velocity.x) < RUN_TURN_SPEED
  feet.run_turn = running and slow and absf(angle_difference(rotation.y,yaw)) > RUN_TURN_START
  if feet.run_turn: flight_lift = 0
- var clip: String = "run" if mode=="sprint" else mode if REFERENCE.CLIPS.has(mode) else "idle"
+ var clip: String = "run" if mode=="sprint" else mode if REFERENCE.CLIPS.has(mode) else ("crouch" if mode=="get_up" else "idle")
  var frames: Array = REFERENCE.CLIPS[clip]
  var sample := fposmod(phase,1)*frames.size()*(.5 if mode=="sprint" else 1.0)
  var index := floori(sample)
@@ -187,6 +187,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var b: Dictionary = frames[(index+1)%int(cycle_frames)]
  var points := {}
  for key in a: points[key] = a[key].lerp(b[key],sample-index)
+ if mode=="get_up":
+  var ground: Dictionary = REFERENCE.CLIPS.crouch[0]
+  var upright: Dictionary = REFERENCE.CLIPS.idle[0]
+  for key in ground: points[key] = ground[key].lerp(upright[key],smoothstep(.24,1,phase))
  var neutral: Dictionary = REFERENCE.CLIPS.idle[0]
  var source_torso: float = neutral.Pelvis.distance_to(neutral.Neck)
  var native_pelvis := rig.get_bone_global_rest(indices.pelvis).origin
@@ -219,6 +223,24 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  for key in points:
   if not key.ends_with("FootAxis"): points[key].y -= contact
  if mode == "climb": points = climb_points(phase)
+ if mode in ["ledge_hang","mantle","vault"]:
+  var traversal: RefCounted = actor.parkour
+  if traversal.active:
+   var ledge: Vector3 = actor.traversal_adapter.to3(traversal.ledge)
+   for side: String in SIDES:
+    var sign := 1.0 if side=="Near" else -1.0
+    var hand_contact := rig.to_local(ledge+Vector3(0,.04,.15*sign))
+    var hand := Vector2(hand_contact.z,-hand_contact.y)*UNITS_PER_METER
+    var reach := 1.0-smoothstep(.45,.85,phase) if mode!="ledge_hang" else 1.0
+    points[side+"Wrist"] = points[side+"Wrist"].lerp(hand,reach)
+    points[side+"Elbow"] = points[side+"Elbow"].lerp(hand+Vector2(-9,12),reach)
+    points[side+"Knee"] += Vector2(8,-8)*reach
+ if mode=="finisher":
+  var finish := sin(clampf(phase,0,1)*PI*.82)
+  points.Neck += Vector2(5,4)*finish
+  points.NearElbow += Vector2(8,-10)*finish
+  points.NearWrist += Vector2(17,-16)*finish
+  points.FarWrist += Vector2(-4,-5)*finish
  last_points = {}
  apply_points(points)
  if mode == "climb": climb_fingers()

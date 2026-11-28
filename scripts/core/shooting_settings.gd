@@ -5,6 +5,7 @@ const SAVE_PATH := "user://core_shooting.cfg"
 const SWITCHES := [
 	["spread_3d_enabled", "Пространственный разброс 3D", "Разброс 3D", "Добавляет отклонение пули по глубине; выключение возвращает прежнюю баллистику."],
 	["spread_depth_enabled", "Разброс по глубине", "Разброс 3D", "При выключении сохраняет параметры глубины."],
+	["spread_cone_debug_3d", "Показывать пространственный конус и статистику", "Разброс 3D", "Проекция конуса с контрольным сечением по глубине."],
 	["body_recoil_3d_enabled","Отдача корпусом · 3D","Оружие","Импульс через плечо и корпус, без отделения приклада."],
 	["procedural_feet_3d_enabled","Процедурные опоры · 3D","Оружие","Постановка стоп при разворотах и вертикальном наведении."],
 	["relaxed_carry_3d_enabled","Спокойная переноска STG · 3D","Оружие","Опускать STG без противников поблизости. Параметры сохраняются при отключении."],
@@ -105,6 +106,8 @@ const SWITCHES := [
 @export var aim_beam_enabled := true
 @export var spread_3d_enabled := true
 @export var spread_depth_enabled := true
+@export var spread_cone_debug_3d := false
+@export var spread_first_shot_3d := .72
 @export var spread_depth_ratio := .35
 @export var spread_depth_max := 8.0
 @export var spread_center_bias := .45
@@ -134,6 +137,7 @@ const SWITCHES := [
 enum FireMode { AUTO, SINGLE }
 const PARAMS := [
 	["spread_depth_ratio", "Глубина от вертикального угла",0.0,2.0,.01,"×","Разброс 3D"],
+	["spread_first_shot_3d", "Разброс первого выстрела",0.0,2.0,.01,"×","Разброс 3D"],
 	["spread_depth_max", "Предел глубинного угла",0.0,35.0,.1,"°","Разброс 3D"],
 	["spread_center_bias", "Концентрация к центру",0.0,1.0,.01,"доля","Разброс 3D"],
 	["spread_distribution_mode", "Распределение: 0 равномерно, 1 центр",0.0,1.0,1.0,"режим","Разброс 3D"],

@@ -48,10 +48,16 @@ func _process(_dt):
  obstructed=next
  shadow.visible=settings.player_shadow_3d
  if not shadow.visible: return
- var query=PhysicsRayQueryParameters3D.create(p+Vector3.UP*.4,p+Vector3.DOWN*12,1)
- var hit=get_world_3d().direct_space_state.intersect_ray(query)
- shadow.visible=not hit.is_empty()
- if hit.is_empty(): return
+ var query=PhysicsRayQueryParameters3D.create(p+Vector3.UP*.4,p+Vector3.DOWN*12,1|8)
+ var hit: Dictionary
+ for attempt in 6:
+  hit=get_world_3d().direct_space_state.intersect_ray(query)
+  if hit.is_empty() or hit.normal.y>.25: break
+  var excluded=query.exclude
+  excluded.append(hit.rid)
+  query.exclude=excluded
+ shadow.visible=not hit.is_empty() and hit.normal.y>.25
+ if not shadow.visible: return
  shadow.global_position=hit.position+hit.normal*.012
  var normal: Vector3=hit.normal
  var right=Vector3.RIGHT.slide(normal).normalized()

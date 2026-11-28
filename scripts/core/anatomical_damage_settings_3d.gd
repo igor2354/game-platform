@@ -16,6 +16,8 @@ const PARAMS := [
 ]
 @export var enabled := true
 @export var dismemberment_enabled := true
+@export var penetration_enabled := true
+@export var geometric_wounds_enabled := true
 @export var corpse_hits_enabled := true
 @export var reactions_enabled := true
 @export var arm_detach_damage := 480.0
@@ -28,13 +30,16 @@ const PARAMS := [
 @export var limb_health_multiplier := .35
 @export var head_health_multiplier := 1.5
 
-func snapshot() -> Dictionary:
-	var values := {"enabled": enabled, "dismemberment_enabled": dismemberment_enabled, "corpse_hits_enabled": corpse_hits_enabled, "reactions_enabled": reactions_enabled}
+func as_dictionary() -> Dictionary:
+	var values := {"enabled": enabled, "dismemberment_enabled": dismemberment_enabled, "corpse_hits_enabled": corpse_hits_enabled, "reactions_enabled": reactions_enabled,"penetration_enabled":penetration_enabled,"geometric_wounds_enabled":geometric_wounds_enabled}
 	for entry in PARAMS: values[entry[0]] = get(entry[0])
 	return values
 
+func snapshot() -> Dictionary:
+	return as_dictionary()
+
 func apply_values(values: Dictionary) -> void:
-	for key in ["enabled", "dismemberment_enabled", "corpse_hits_enabled", "reactions_enabled"]:
+	for key in ["enabled", "dismemberment_enabled", "corpse_hits_enabled", "reactions_enabled","penetration_enabled","geometric_wounds_enabled"]:
 		if values.get(key) is bool: set(key, values[key])
 	for entry in PARAMS:
 		var value = values.get(entry[0])

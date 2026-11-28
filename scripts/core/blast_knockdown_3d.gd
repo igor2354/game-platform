@@ -23,6 +23,7 @@ static func start(body: CharacterBody3D,velocity: Vector3,duration: float):
  recovery.ragdoll=rag
  recovery.left=duration
  if "model" in body:
+  body.get_up_left=0.0
   # A physical fall interrupts traversal; recovery must not resume a stale
   # ladder/ledge/slide action from a different place in the world.
   body.contacts.reset()
@@ -65,7 +66,10 @@ func _physics_process(dt):
   standing_shape.radius=actor.radius
   standing_shape.height=actor.height
   query.shape=standing_shape
- query.transform=Transform3D(Basis.IDENTITY,destination+Vector3.UP*(query.shape.height*.5+.015))
+ var prone: bool = actor.has_method("crawling") and actor.crawling()
+ var clearance: float = query.shape.radius if prone else query.shape.height*.5
+ var orientation := Basis(Vector3.BACK,PI*.5) if prone else Basis.IDENTITY
+ query.transform=Transform3D(orientation,destination+Vector3.UP*(clearance+.015))
  query.collision_mask=1|8
  query.exclude=exclude
  if not actor.get_world_3d().direct_space_state.intersect_shape(query,1).is_empty(): return
@@ -79,11 +83,13 @@ func _physics_process(dt):
    var pose: Transform3D=m.rendered_pose[root_index]
    pose.origin+=m.rig.global_basis.inverse()*(actor.global_position-destination)
    m.rendered_pose[root_index]=pose
-  m.transition_left=.35
+  m.transition_left=.18
+  actor.get_up_left=actor.GET_UP_SECONDS
  ragdoll.stop()
  actor.global_position=destination
  if "model" in actor: actor.posture(false)
  actor.velocity=Vector3.ZERO
  actor.collision_layer=saved_layer
  actor.collision_mask=saved_mask
+ if prone: actor.refresh()
  queue_free()

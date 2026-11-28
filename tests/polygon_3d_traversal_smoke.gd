@@ -11,7 +11,9 @@ func run() -> void:
  for key in ["core_left","core_right","core_up","core_down","core_jump","core_crouch","core_dash","core_sprint","core_walk","core_reset"]:
   if not InputMap.has_action(key): InputMap.add_action(key)
  var failures := 0
- for route in [[-6400,-3400,false],[-2600,450,false],[450,-2600,false],[-3400,-2600,true],[-2600,-3400,true],[510,910,true],[910,510,true],[900,1230,true],[1220,880,true],[5750,6900,false],[6900,5750,false]]:
+ # The indoor right wall begins at 6940. The player's capsule reaches it
+ # just before its feet cross 6900, so the destination is inside the room.
+ for route in [[-6400,-3400,false],[-2600,450,false],[450,-2600,false],[-3400,-2600,true],[-2600,-3400,true],[510,910,true],[910,510,true],[900,1230,true],[1220,880,true],[5750,6898,false],[6898,5750,false]]:
   player.reset()
   player.position = geometry.point(Vector2(route[0],760))+Vector3.UP*.02
   for i in 10: await physics_frame

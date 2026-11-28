@@ -6,7 +6,7 @@ func clear(player):
 	for body in ignored:
 		if is_instance_valid(body): player.remove_collision_exception_with(body)
 	ignored.clear()
-	flight.clear()
+	flight = PackedVector3Array()
 func tick(player,dt,axis,vertical):
 	var geometry=player.geometry
 	if not "stair_flights" in geometry or geometry.stair_flights.is_empty(): return false

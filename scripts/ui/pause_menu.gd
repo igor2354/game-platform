@@ -9,6 +9,10 @@ var settings_button: Button
 var title_label: Label
 var restart_button: Button
 var death_mode := false
+var handles_keyboard := false
+var button_box: VBoxContainer
+var save_button: Button
+var can_save: Callable
 
 func _ready() -> void:
 	layer = 80
@@ -27,6 +31,7 @@ func _ready() -> void:
 	box.custom_minimum_size.x = 370
 	box.add_theme_constant_override("separation",16)
 	center.add_child(box)
+	button_box = box
 	title_label = Label.new()
 	title_label.text = "ПАУЗА"
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -55,6 +60,10 @@ func open() -> void:
 	title_label.text = "ПАУЗА"
 	resume_button.show()
 	settings_button.show()
+	if is_instance_valid(save_button):
+		save_button.show()
+		save_button.text = "Сохранить контрольную точку"
+		save_button.disabled = not can_save.call()
 	screen.show()
 	resume_button.grab_focus()
 
@@ -65,6 +74,7 @@ func open_death() -> void:
 	title_label.text = "ПОГИБ"
 	resume_button.hide()
 	settings_button.hide()
+	if is_instance_valid(save_button): save_button.hide()
 	settings.hide()
 	screen.show()
 	restart_button.grab_focus()
@@ -73,3 +83,19 @@ func close() -> void:
 	death_mode = false
 	settings.hide()
 	screen.hide()
+
+func add_save_action(save: Callable,available: Callable) -> void:
+	can_save = available
+	save_button = _button(button_box,"Сохранить контрольную точку",func():
+		save_button.text = "Контрольная точка сохранена" if save.call() else "Ошибка сохранения"
+	)
+	button_box.move_child(save_button,settings_button.get_index()+1)
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not handles_keyboard or not screen.visible or settings.visible or event.is_echo(): return
+	if event.is_action_pressed("ui_cancel") and not death_mode:
+		get_viewport().set_input_as_handled()
+		resume_requested.emit()
+	elif event.is_action_pressed("core_reset"):
+		get_viewport().set_input_as_handled()
+		restart_requested.emit()

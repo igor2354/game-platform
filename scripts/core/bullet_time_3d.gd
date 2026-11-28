@@ -40,6 +40,11 @@ var visual_rect: ColorRect
 var active_kind := ""
 var active_left := 0.0
 var hitstop_left := 0.0
+var local_hitstop_left := 0.0
+var projectile_time_weight := .45
+var audio_pitch_weight := .40
+var player_time_weight := .8
+var enemy_time_weight := 1.0
 var manual_held := false
 var current_scale := 1.0
 var last_event := ""
@@ -56,7 +61,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_last_ticks = Time.get_ticks_usec()
 	Engine.time_scale = 1.0
-	if stage.load_user_settings: load_saved()
+	if stage.load_user_settings: load_saved(stage.bullet_time_settings_path)
 	resource = resource_max
 	var visuals := CanvasLayer.new()
 	visuals.layer = 9
@@ -91,13 +96,17 @@ func _process(_delta: float) -> void:
 		active_left -= dt
 		if active_left <= 0.0: end_active()
 	if hitstop_left > 0.0: hitstop_left = maxf(0.0, hitstop_left - dt)
+	local_hitstop_left = maxf(0.0,local_hitstop_left-dt)
 	var target := 1.0
 	if active_kind != "": target = maxf(min_scale, float(profiles[active_kind].scale))
 	if hitstop_left > 0.0: target = minf(target, maxf(min_scale, hitstop_scale))
 	var transition := enter_seconds if target < current_scale else exit_seconds
 	current_scale = move_toward(current_scale, target, dt / maxf(.001, transition))
 	Engine.time_scale = clampf(current_scale, min_scale, 1.0)
-	if is_instance_valid(visual_rect): visual_rect.color.a = clampf(visual_dim, 0.0, .25) * (1.0 - current_scale)
+	if is_instance_valid(visual_rect):
+		var tint := Color(.22,.07,.06) if active_kind in ["qte","adrenaline"] else Color(.08,.11,.14)
+		tint.a = clampf(visual_dim,0.0,.25)*(1.0-current_scale)
+		visual_rect.color = tint
 
 func request(kind: String, reason := "", force := false) -> bool:
 	last_event = kind
@@ -135,6 +144,19 @@ func trigger_hitstop() -> void:
 	if enabled and hitstop_enabled and not stage.paused:
 		hitstop_left = maxf(hitstop_left, hitstop_seconds)
 
+func trigger_local_hitstop() -> void:
+	if enabled and hitstop_enabled and not stage.paused: local_hitstop_left = hitstop_seconds
+
+func projectile_delta(delta: float) -> float:
+	return delta*lerpf(1.0,current_scale,projectile_time_weight)*(maxf(min_scale,hitstop_scale) if local_hitstop_left>0 else 1.0)
+
+func audio_pitch() -> float:
+	return lerpf(1.0,current_scale,audio_pitch_weight)
+
+func actor_factor(is_player: bool) -> float:
+	var participation := player_time_weight if is_player else enemy_time_weight
+	return lerpf(1.0,current_scale,participation)/maxf(.02,current_scale)
+
 func begin_manual() -> bool:
 	manual_held = true
 	return request("manual", "Ручная активация")
@@ -152,12 +174,13 @@ func cancel() -> void:
 	end_active()
 	manual_held = false
 	hitstop_left = 0.0
+	local_hitstop_left = 0.0
 	current_scale = 1.0
 	Engine.time_scale = 1.0
 	if is_instance_valid(visual_rect): visual_rect.color.a = 0.0
 
 func as_dictionary() -> Dictionary:
-	return {"enabled": enabled, "profiles": profiles.duplicate(true), "global_cooldown": global_cooldown, "min_scale": min_scale, "enter_seconds": enter_seconds, "exit_seconds": exit_seconds, "health_threshold": health_threshold, "resource_max": resource_max, "resource_drain": resource_drain, "resource_recharge": resource_recharge, "resource_minimum": resource_minimum, "hitstop_enabled": hitstop_enabled, "hitstop_scale": hitstop_scale, "hitstop_seconds": hitstop_seconds, "max_per_minute": max_per_minute, "visual_dim": visual_dim, "camera_zoom": camera_zoom}
+	return {"enabled": enabled, "profiles": profiles.duplicate(true), "global_cooldown": global_cooldown, "min_scale": min_scale, "enter_seconds": enter_seconds, "exit_seconds": exit_seconds, "health_threshold": health_threshold, "resource_max": resource_max, "resource_drain": resource_drain, "resource_recharge": resource_recharge, "resource_minimum": resource_minimum, "hitstop_enabled": hitstop_enabled, "hitstop_scale": hitstop_scale, "hitstop_seconds": hitstop_seconds, "max_per_minute": max_per_minute, "visual_dim": visual_dim, "camera_zoom": camera_zoom,"projectile_time_weight":projectile_time_weight,"audio_pitch_weight":audio_pitch_weight,"player_time_weight":player_time_weight,"enemy_time_weight":enemy_time_weight}
 
 func apply_values(values: Dictionary) -> void:
 	for key in as_dictionary():
@@ -183,6 +206,10 @@ func apply_values(values: Dictionary) -> void:
 	hitstop_scale = clampf(hitstop_scale, .02, 1.0)
 	visual_dim = clampf(visual_dim, 0.0, .25)
 	camera_zoom = clampf(camera_zoom, 0.0, .08)
+	projectile_time_weight = clampf(projectile_time_weight,0,1)
+	audio_pitch_weight = clampf(audio_pitch_weight,0,1)
+	player_time_weight = clampf(player_time_weight,0,1)
+	enemy_time_weight = clampf(enemy_time_weight,0,1)
 	max_per_minute = clampi(max_per_minute, 0, 20)
 	resource_max = maxf(.1, resource_max)
 	resource = minf(resource, resource_max)
@@ -205,6 +232,10 @@ func reset_defaults() -> void:
 	hitstop_seconds = .05
 	visual_dim = .06
 	camera_zoom = .025
+	projectile_time_weight = .45
+	audio_pitch_weight = .40
+	player_time_weight = .80
+	enemy_time_weight = 1.0
 	max_per_minute = 3
 	resource = resource_max
 	cancel()

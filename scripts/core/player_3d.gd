@@ -16,6 +16,8 @@ var mode := "idle"
 var phase := 0.0
 var visual_mode := "idle"
 var visual_phase := 0.0
+var get_up_left := 0.0
+const GET_UP_SECONDS := .58
 var shown_face := 1.0
 var backpedal := false
 var backpedal_hold := 0.0
@@ -144,6 +146,7 @@ func set_current_health(value: float) -> void:
 		collision_mask = 0
 
 func reset() -> void:
+	get_up_left = 0.0
 	stairs_3d.clear(self)
 	if get_parent() and get_parent().has_method("reset_bullet_time"): get_parent().reset_bullet_time()
 	if is_instance_valid(grenades): grenades.reset_state()
@@ -170,7 +173,17 @@ func ray(a: Vector3,b: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,1,[get_rid()]))
 
 var stairs_3d=preload("res://scripts/core/stair_motion_3d.gd").new()
+var motion_time_factor := 1.0
+
+func advance_motion() -> void:
+	velocity *= motion_time_factor
+	move_and_slide()
+	velocity /= motion_time_factor
+
 func _physics_process(dt: float) -> void:
+	var manager = get_parent().get("bullet_time")
+	motion_time_factor = manager.actor_factor(true) if is_instance_valid(manager) else 1.0
+	dt *= motion_time_factor
 	physics_previous = position
 	if health<=0:
 		if not model.death_ragdoll.active:
@@ -181,9 +194,31 @@ func _physics_process(dt: float) -> void:
 	if model.death_ragdoll.active:
 		stairs_3d.clear(self)
 		return
+	if get_parent().has_method("campaign_controls_locked") and get_parent().campaign_controls_locked():
+		velocity.x = 0.0
+		velocity.y = maxf(-30,velocity.y-18*dt)
+		advance_motion()
+		return
+	if get_up_left>0:
+		get_up_left = maxf(0,get_up_left-dt)
+		velocity = Vector3.DOWN*.5
+		advance_motion()
+		mode = "get_up"
+		visual_mode = mode
+		visual_phase = 1.0-get_up_left/GET_UP_SECONDS
+		return
+	var combat_actions = get_parent().get("bullet_time_actions")
+	if is_instance_valid(combat_actions) and combat_actions.finishing():
+		velocity = Vector3.DOWN*.5
+		advance_motion()
+		mode = "finisher"
+		visual_mode = mode
+		visual_phase = combat_actions.finisher_phase()
+		return
 	contacts.refresh()
 	var axis := Input.get_axis("core_left","core_right")
 	var vertical := Input.get_axis("core_down","core_up")
+	if get_parent().get("props_3d") and get_parent().props_3d.tick_grab(self,dt,axis): return
 	if stairs_3d.tick(self,dt,axis,vertical): return
 	var held := Input.is_action_pressed("core_jump")
 	var grounded := is_on_floor()
@@ -205,7 +240,7 @@ func _physics_process(dt: float) -> void:
 	elif not traversal.is_empty():
 		var destination := traversal[0]
 		velocity = (destination-position).limit_length(traversal_speed*dt)/dt
-		move_and_slide()
+		advance_motion()
 		mode = "mantle"
 		if position.distance_to(destination)<.025:
 			traversal.remove_at(0)
@@ -230,7 +265,7 @@ func _physics_process(dt: float) -> void:
 						break
 		if climbing: climb(axis,vertical,dt)
 		else: locomotion(axis,held,grounded,dt)
-	if position.y < -3.56: reset()
+	if position.y < -3.56 and not "map_id" in geometry: reset()
 	position.z = 0
 	var vertical_aim: bool = not model.weapon_pose.is_empty() and absf(model.weapon_pose.combat.aim_direction.y)>.65
 	# Gait direction follows the facing the model really shows, not the requested
@@ -258,6 +293,7 @@ func _physics_process(dt: float) -> void:
 		visual_phase = frame/8.0
 	if mode == "dash": visual_phase = clampf(1-dash_left/tuning.dash_duration,0,.999)
 	if mode == "slide": visual_phase = clampf(1-slide_left/tuning.slide_duration,0,.999)
+	if parkour.active: visual_phase = parkour.progress
 
 func _process(dt: float) -> void:
 	if "paused" in get_parent() and get_parent().paused: return
@@ -298,6 +334,7 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	if not (grenades and grenades.busy()) and Input.is_action_pressed("core_dash") and not dash_held and tuning.dash_enabled and dash_lock<=0 and (grounded or (tuning.air_dash_enabled and not air_dash_used)):
 		posture(false)
 		contacts.dash_begin()
+		if is_instance_valid(get_parent().get("bullet_time_actions")): get_parent().bullet_time_actions.dash_started()
 		dash_left = tuning.dash_duration
 		dash_lock = tuning.dash_cooldown
 		dash_direction = facing
@@ -359,7 +396,7 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	var snap := floor_snap_length
 	if grounded and (mode in ["dash","slide"]): floor_snap_length = maxf(snap,velocity.length()*dt+.002)
 	var from := position
-	move_and_slide()
+	advance_motion()
 	if mode=="dash":
 		contacts.dash_crossing(from)
 		if is_on_wall(): dash_left = 0
@@ -399,11 +436,11 @@ func climb(axis: float,vertical: float,dt: float) -> void:
 		ladder_lock = tuning.ladder_regrab_delay
 		velocity = Vector3(axis*value("run_speed"),value("jump_speed")*.85,0)
 		buffer = 0
-		move_and_slide()
+		advance_motion()
 		return
 	var center := ladder.get_center().x/U
 	velocity = Vector3(clampf((center-position.x)/dt,-value("ladder_snap_speed"),value("ladder_snap_speed")),vertical*value("climb_speed"),0)
-	move_and_slide()
+	advance_motion()
 	mode = "climb"
 	if vertical>0 and position.y >= top.y:
 		position.y = top.y+.005

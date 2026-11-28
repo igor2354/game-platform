@@ -8,6 +8,7 @@ var damage_geometry: Node
 var current := ""
 var was_paused := false
 var resume_after_pause := false
+var pose_clock := 0.0
 func _ready() -> void:
  host = get_parent()
  model = ASSET.instantiate()
@@ -54,11 +55,19 @@ func _process(_dt: float) -> void:
   return
  if was_paused and resume_after_pause: animator.play()
  was_paused = false
+ var crawler: bool = host.is_zombie and host.crawling() and host.knockdown_left<=0
+ var bite: bool = host.is_zombie and host.biting() and host.state=="attack"
+ pose_clock += _dt
+ var crawl_angle := deg_to_rad(84.0) if crawler else 0.0
+ if crawler and absf(host.velocity.x)>.02: crawl_angle += .045*sin(pose_clock*8.0)
+ if bite: crawl_angle += .18*sin(PI*clampf(1.0-host.attack_left/maxf(.01,host.tuning.attack_windup),0,1))
+ model.rotation.x = lerp_angle(model.rotation.x,crawl_angle,1-exp(-_dt/.11))
+ model.position.y = lerpf(model.position.y,.32 if crawler else 0.0,1-exp(-_dt/.11))
  var clip := "idle"
  if host.health<=0: clip = "dead"
  elif host.knockdown_left>0: clip = "knocked_down"
  elif host.stun_left>0: clip = "stunned"
- elif host.state=="attack": clip = "attack"
+ elif host.state=="attack" and not bite: clip = "attack"
  elif absf(host.velocity.x)>.02: clip = "pursuit" if host.state=="chase" else "shamble"
  if current!=clip:
   animator.play(clip,.18)
@@ -68,5 +77,6 @@ func _process(_dt: float) -> void:
   animator.speed_scale = clampf(absf(host.velocity.x)*animator.get_animation(clip).length/.9,.1,3)
  elif clip=="attack": animator.speed_scale = animator.get_animation(clip).length/maxf(.1,host.tuning.attack_windup)
  else: animator.speed_scale = 1
+ animator.speed_scale *= host.motion_time_factor
  var wanted := PI/2 if host.facing>0 else -PI/2
  rotation.y = lerp_angle(rotation.y,wanted,1-exp(-_dt/.12))

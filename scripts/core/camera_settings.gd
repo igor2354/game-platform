@@ -7,6 +7,7 @@ const FOG = preload("res://scripts/core/fog_parameters.gd")
 
 const SAVE_PATH := "user://core_camera.cfg"
 const SWITCHES := [
+	["camera_roof_adapt_3d","3D: подстраивать ракурс под крышу","Камера","Под перекрытием камера уменьшает наклон, чтобы смотреть на героя через открытый бок здания."],
  ["camera_cutaway_3d","3D: скрывать заслоняющий блокинг","Камера","Вырезает визуальную область перед героем. Коллизии остаются."],
  ["player_shadow_3d","3D: тень под героем","Камера","Мягкая контактная тень на ближайшей опоре; с высотой ослабевает."],
 	["p1_night_enabled", "Ночной фон · экраны 1–2", "Пролог 1 · Фон", "Ночной лес закреплён на уровне. Камера просматривает его; листья, вода, небо и пожар продолжают анимироваться."],
@@ -75,6 +76,7 @@ const SWITCHES := [
 
 # Offset and look-ahead use screen pixels, so zoom keeps the chosen framing.
 @export var camera_cutaway_3d := true
+@export var camera_roof_adapt_3d := true
 @export var player_shadow_3d := true
 @export var camera_yaw_3d := 7.0
 @export var camera_pitch_3d := 9.0

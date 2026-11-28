@@ -2,8 +2,9 @@ extends ScrollContainer
 ## Native 3D only. Lives inside the existing F2 player tabs.
 
 var manager: CoreBulletTime3D
+var settings_path := CoreBulletTime3D.SAVE_PATH
 var readout: Label
-const TITLES := {"critical_head":"Критическое попадание · голова", "critical_body":"Критическое попадание · тело", "qte":"QTE · точка подключения", "adrenaline":"Предсмертное состояние", "finisher":"Добивание · точка подключения", "cinematic":"Сценарное событие", "last_dodge":"Уклонение · точка подключения", "manual":"Ручное замедление"}
+const TITLES := {"critical_head":"Критическое попадание · голова", "critical_body":"Критическое попадание · тело", "qte":"Последний шанс · Q", "adrenaline":"Предсмертное состояние", "finisher":"Добивание · F", "cinematic":"Сценарное событие", "last_dodge":"Уклонение перед ударом", "manual":"Ручное замедление"}
 
 func _ready() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -31,6 +32,10 @@ func _build() -> void:
 	_number(box, "Hitstop: длительность, с", manager.hitstop_seconds, .01, .2, .01, func(v): manager.hitstop_seconds = v)
 	_number(box, "Затемнение экрана", manager.visual_dim, 0, .25, .01, func(v): manager.visual_dim = v)
 	_number(box, "Приближение камеры", manager.camera_zoom, 0, .08, .005, func(v): manager.camera_zoom = v)
+	_number(box, "Дополнительное замедление пуль", manager.projectile_time_weight, 0, 1, .01, func(v): manager.projectile_time_weight = v)
+	_number(box, "Понижение тона оружия", manager.audio_pitch_weight, 0, 1, .01, func(v): manager.audio_pitch_weight = v)
+	_number(box, "Доля замедления игрока", manager.player_time_weight, 0, 1, .01, func(v): manager.player_time_weight = v)
+	_number(box, "Доля замедления зомби", manager.enemy_time_weight, 0, 1, .01, func(v): manager.enemy_time_weight = v)
 	for kind in CoreBulletTime3D.KINDS:
 		var section := VBoxContainer.new()
 		box.add_child(section)
@@ -92,8 +97,8 @@ func _number(parent: Control, title: String, value: float, low: float, high: flo
 
 func _profile_action(action: String) -> void:
 	match action:
-		"Сохранить": manager.save_saved()
-		"Загрузить": manager.load_saved()
+		"Сохранить": manager.save_saved(settings_path)
+		"Загрузить": manager.load_saved(settings_path)
 		"Сбросить": manager.reset_defaults()
 	if action != "Сохранить": call_deferred("_rebuild")
 

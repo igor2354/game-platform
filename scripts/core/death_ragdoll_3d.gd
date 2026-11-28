@@ -12,6 +12,7 @@ var pending_point := Vector3.INF
 var impulse_delay := 0
 var active := false
 var disabled_bones: Dictionary = {}
+var detached_joint_types := {}
 var stage: Node
 var frozen := false
 var saved_velocities: Array[Vector3] = []
@@ -162,6 +163,25 @@ func stop() -> void:
  pending_impulse = Vector3.ZERO
  impulse_delay = 0
 
+func detach_segment(bone_name: String) -> void:
+ if disabled_bones.has(bone_name): return
+ disabled_bones[bone_name] = true
+ for body in bodies:
+  if body.bone_name!=bone_name: continue
+  detached_joint_types[bone_name] = body.joint_type
+  body.joint_type = PhysicalBone3D.JOINT_TYPE_NONE
+  body.collision_layer = 0
+  body.collision_mask = 0
+  break
+
+func restore_segments() -> void:
+ for body in bodies:
+  if not detached_joint_types.has(body.bone_name): continue
+  body.joint_type = detached_joint_types[body.bone_name]
+  configure_joint(body)
+ detached_joint_types.clear()
+ disabled_bones.clear()
+
 func capture_physical_pose() -> void:
  if not active: return
  physical_pose.resize(skeleton.get_bone_count())
@@ -208,6 +228,7 @@ func resist_joints() -> void:
  for joint in joints:
   var a: PhysicalBone3D = joint.a
   var b: PhysicalBone3D = joint.b
+  if disabled_bones.has(a.bone_name) or disabled_bones.has(b.bone_name): continue
   if PhysicsServer3D.body_get_state(a.get_rid(),PhysicsServer3D.BODY_STATE_SLEEPING) and PhysicsServer3D.body_get_state(b.get_rid(),PhysicsServer3D.BODY_STATE_SLEEPING): continue
   var target := a.global_basis.orthonormalized().get_rotation_quaternion()*Quaternion(joint.rest)
   var error := (target*b.global_basis.orthonormalized().get_rotation_quaternion().inverse()).normalized()
