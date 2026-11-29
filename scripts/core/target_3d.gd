@@ -15,6 +15,12 @@ var home := Vector3.ZERO
 var collision_shape: CollisionShape3D
 var body_visual: MeshInstance3D
 var label: Label3D
+var motion_time_factor := 1.0
+
+func advance_motion() -> void:
+ velocity *= motion_time_factor
+ move_and_slide()
+ velocity /= motion_time_factor
 func _ready() -> void:
  add_to_group("dash_stunnable_3d")
  collision_layer = 4
@@ -117,7 +123,7 @@ func tick_disability(dt: float) -> bool:
  if disabled:
   velocity.x = knockback.x if knockdown_left>0 else 0.0
   velocity.y = maxf(-30,velocity.y-18*dt)
-  move_and_slide()
+  advance_motion()
   knockback.x = move_toward(knockback.x,0,2*dt)
   label.text = "СБИТ · %.1f" % knockdown_left if knockdown_left>0 else "ОГЛУШЁН · %.1f" % stun_left
  elif health>0: refresh()

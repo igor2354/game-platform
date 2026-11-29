@@ -7,6 +7,7 @@ var cached_shape: BoxShape3D
 var mag_center := Vector3.ZERO
 var proxy_center := Vector3.ZERO
 var proxy_shape: ConvexPolygonShape3D
+static var cuts := {}
 func prepare(asset: Node3D) -> void:
 	for instance in asset.find_children("*","MeshInstance3D",true,false):
 		var body_mesh := ArrayMesh.new()
@@ -52,6 +53,118 @@ func prepare_named(asset: Node3D,fragment: String) -> void:
 		if not String(instance.name).begins_with(fragment): continue
 		parts.append(instance)
 		base_transforms.append(instance.transform)
+
+func prepare_cut(asset: Node3D,pivot: Node3D,id: String) -> void:
+	for instance in asset.find_children("*","MeshInstance3D",true,false):
+		var item: Dictionary = cuts.get(id,{})
+		if item.is_empty():
+			item = _cut_mesh(instance,pivot,id)
+			if item.is_empty(): continue
+			cuts[id] = item
+		var magazine := MeshInstance3D.new()
+		magazine.name = "DetachableMagazine"
+		magazine.mesh = item.magazine
+		instance.get_parent().add_child(magazine)
+		magazine.transform = instance.transform
+		instance.mesh = item.receiver
+		parts.append(magazine)
+		base_transforms.append(magazine.transform)
+		if id=="m1911": _pistol_magazine_body(magazine)
+
+func _cut_mesh(source: MeshInstance3D,pivot: Node3D,id: String) -> Dictionary:
+	var receiver := ArrayMesh.new()
+	var magazine := ArrayMesh.new()
+	var mount := pivot.global_transform.affine_inverse()*source.global_transform
+	for surface in source.mesh.get_surface_count():
+		var arrays: Array = source.mesh.surface_get_arrays(surface)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var faces: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var planes := PackedFloat32Array()
+		planes.resize(vertices.size())
+		var candidates := PackedByteArray()
+		candidates.resize(vertices.size())
+		for i in vertices.size():
+			var p := vertices[i]
+			if id=="m1911":
+				candidates[i] = int(p.x>5.60 and p.x<10.7 and p.y< -6.72 and absf(p.z)<.79)
+			else:
+				p = mount*p
+				candidates[i] = int(p.x>.133 and p.x<.273)
+				planes[i] = p.y+.083
+		var body_faces := PackedInt32Array()
+		var part_faces := PackedInt32Array()
+		var rim := PackedVector2Array()
+		var rim_indices := PackedInt32Array()
+		for face in range(0,faces.size(),3):
+			var selected := candidates[faces[face]]==1 and candidates[faces[face+1]]==1 and candidates[faces[face+2]]==1
+			if id=="svt" and selected:
+				_split_svt_face(arrays,faces.slice(face,face+3),planes,mount,body_faces,part_faces,rim,rim_indices)
+				continue
+			for k in 3:
+				if selected: part_faces.append(faces[face+k])
+				else: body_faces.append(faces[face+k])
+		if rim.size()>3:
+			var contour := Geometry2D.convex_hull(rim).slice(0,-1)
+			var closure := Geometry2D.triangulate_polygon(contour)
+			for i in range(0,closure.size(),3):
+				for k in 3:
+					body_faces.append(rim_indices[rim.find(contour[closure[i+k]])])
+					part_faces.append(rim_indices[rim.find(contour[closure[i+2-k]])])
+		if not body_faces.is_empty():
+			var kept := arrays.duplicate()
+			kept[Mesh.ARRAY_INDEX] = body_faces
+			receiver.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,kept)
+			receiver.surface_set_material(receiver.get_surface_count()-1,source.mesh.surface_get_material(surface))
+		if not part_faces.is_empty():
+			magazine.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,compact(arrays,part_faces))
+			magazine.surface_set_material(magazine.get_surface_count()-1,source.mesh.surface_get_material(surface))
+	return {"receiver":receiver,"magazine":magazine} if magazine.get_surface_count()>0 and receiver.get_surface_count()>0 else {}
+
+func _split_svt_face(arrays: Array,face: PackedInt32Array,distances: PackedFloat32Array,mount: Transform3D,receiver: PackedInt32Array,magazine: PackedInt32Array,rim: PackedVector2Array,rim_indices: PackedInt32Array) -> void:
+	var a := PackedInt32Array()
+	var b := PackedInt32Array()
+	for i in 3:
+		var from := face[i]
+		var to := face[(i+1)%3]
+		var below := distances[from]<0
+		if below: b.append(from)
+		else: a.append(from)
+		if below==(distances[to]<0): continue
+		var edge := _split_vertex(arrays,from,to,distances[from]/(distances[from]-distances[to]))
+		a.append(edge)
+		b.append(edge)
+		var point: Vector3 = mount*arrays[Mesh.ARRAY_VERTEX][edge]
+		rim.append(Vector2(point.x,point.z))
+		rim_indices.append(edge)
+	for item in [[a,receiver],[b,magazine]]:
+		for i in range(1,item[0].size()-1):
+			item[1].append(item[0][0])
+			item[1].append(item[0][i])
+			item[1].append(item[0][i+1])
+
+func _split_vertex(arrays: Array,from: int,to: int,t: float) -> int:
+	var index: int = arrays[Mesh.ARRAY_VERTEX].size()
+	for field in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV,Mesh.ARRAY_TEX_UV2]:
+		if arrays[field]==null or arrays[field].is_empty(): continue
+		arrays[field].append(arrays[field][from].lerp(arrays[field][to],t))
+	if arrays[Mesh.ARRAY_TANGENT]!=null and not arrays[Mesh.ARRAY_TANGENT].is_empty():
+		for i in 4: arrays[Mesh.ARRAY_TANGENT].append(lerpf(arrays[Mesh.ARRAY_TANGENT][from*4+i],arrays[Mesh.ARRAY_TANGENT][to*4+i],t))
+	return index
+
+func _pistol_magazine_body(base: MeshInstance3D) -> void:
+	var sleeve := MeshInstance3D.new()
+	sleeve.name = "MagazineBody"
+	var shell := BoxMesh.new()
+	shell.size = Vector3(3.5,9.2,1.24)
+	sleeve.mesh = shell
+	var finish := StandardMaterial3D.new()
+	finish.albedo_color = Color("484d52")
+	finish.metallic = .6
+	sleeve.material_override = finish
+	base.get_parent().add_child(sleeve)
+	sleeve.transform = base.transform*Transform3D(Basis(Vector3.BACK,.26),Vector3(7.1,-2.7,0))
+	parts.append(sleeve)
+	base_transforms.append(sleeve.transform)
 func set_attached(visible: bool) -> void:
 	for part in parts: part.visible = visible
 func drop(host: Node3D) -> void:
@@ -93,9 +206,12 @@ func drop(host: Node3D) -> void:
 func cache_collision() -> void:
 	if parts.is_empty(): return
 	var part := parts[0]
-	mag_center = part.mesh.get_aabb().get_center()
+	var bounds := part.mesh.get_aabb()
+	for i in range(1,parts.size()):
+		bounds = bounds.merge(part.global_transform.affine_inverse()*parts[i].global_transform*parts[i].mesh.get_aabb())
+	mag_center = bounds.get_center()
 	cached_shape = BoxShape3D.new()
-	cached_shape.size = part.mesh.get_aabb().size*part.global_basis.get_scale().abs()
+	cached_shape.size = bounds.size*part.global_basis.get_scale().abs()
 	cached_shape.margin = .001
 
 func compact(arrays: Array,selected: PackedInt32Array) -> Array:

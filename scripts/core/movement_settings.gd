@@ -475,6 +475,7 @@ func jump_range(sprint: bool) -> float:
 func save_saved(path := SAVE_PATH) -> Error:
 	var config := ConfigFile.new()
 	for key in as_dictionary(): config.set_value("movement",key,get(key))
+	config.set_value("movement","run_speed_balance_version",1)
 	return config.save(path)
 
 func load_saved(path := SAVE_PATH) -> Error:
@@ -488,6 +489,10 @@ func load_saved(path := SAVE_PATH) -> Error:
 	var values := {"scale_basis_version":version,"parkour_basis_version":parkour_version}
 	for key in as_dictionary():
 		if config.has_section_key("movement",key): values[key] = config.get_value("movement",key)
+	# Existing profiles that still use the old stock run speed take the new
+	# balance value. A deliberately tuned speed stays unchanged.
+	if version == 2 and not config.has_section_key("movement","run_speed_balance_version") and (values.get("run_speed") is float or values.get("run_speed") is int) and is_equal_approx(float(values.run_speed),327.75):
+		values.run_speed = 306.0
 	for entry in SWITCHES: values[entry[0]] = config.get_value("movement",entry[0],true)
 	apply_values(migrate_profile(values))
 	return OK

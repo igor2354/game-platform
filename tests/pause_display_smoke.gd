@@ -70,7 +70,9 @@ func run() -> void:
 		check(not paused and not lab.pause_menu.screen.visible,"second Escape resumes: "+mode)
 		lab._set_pause(true)
 		lab.pause_menu.restart_requested.emit()
-		check(not paused and not lab.pause_menu.screen.visible,"restart closes pause and resumes: "+mode)
+		await frames(4)
+		check(not paused and app.game != lab and app.game is CoreMovementLab,"restart reloads level and resumes: "+mode)
+		lab = app.game
 		lab.camera_settings.world_pixel_enabled = true
 		lab._camera_settings_changed()
 		await frames(3)

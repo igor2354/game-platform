@@ -1,0 +1,136 @@
+extends SceneTree
+
+const FRONTEND := preload("res://scenes/frontend.tscn")
+var failures := 0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(condition: bool,message: String) -> void:
+	print(("PASS " if condition else "FAIL ")+message)
+	if not condition: failures += 1
+
+func frames(count: int) -> void:
+	for i in count: await physics_frame
+
+func key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.keycode = code
+	event.pressed = true
+	Input.parse_input_event(event)
+
+func run() -> void:
+	var menu := FRONTEND.instantiate()
+	menu.load_user_settings = false
+	menu.checkpoint_path = "user://village_smoke_%d.json" % OS.get_process_id()
+	root.add_child(menu)
+	menu.select_level("village")
+	await frames(15)
+	var stage = menu.game
+	if not is_instance_valid(stage) or not is_instance_valid(stage.story):
+		check(false,"village launches from the campaign menu")
+		quit(1)
+		return
+	var story: Node = stage.story
+	check(stage.geometry.map_rects.size()>20 and stage.geometry.ladder_rects.size()==24,"village builds the blueprint geometry")
+	check(stage.player.is_on_floor() and stage.combat.gun.weapon_id=="m1911","village begins on the road with the pistol")
+	var binocular: Vector2 = stage.geometry.markers.O01.position
+	var ladder: Rect2 = stage.geometry.ladder_rects[0]
+	var ladder_x: float = ladder.get_center().x/stage.geometry.U
+	Input.action_press("core_right")
+	for step in 600:
+		if stage.player.position.x>=ladder_x-.1: break
+		await physics_frame
+	Input.action_release("core_right")
+	Input.action_press("core_up")
+	var landing: Vector3 = stage.geometry.point(ladder.position)
+	for step in 900:
+		if stage.player.position.y>=landing.y-.05 and not stage.player.climbing: break
+		await physics_frame
+	Input.action_release("core_up")
+	check(stage.player.position.y>=landing.y-.05 and not stage.player.climbing,"the player reaches the tower deck using the authored ladder")
+	Input.action_press("core_right")
+	for step in 230:
+		if stage.player.position.x>binocular.x/stage.geometry.U-.7: break
+		await physics_frame
+	Input.action_release("core_right")
+	await frames(5)
+	key(KEY_E)
+	await frames(175)
+	check(story.progress==1,"binocular interaction identifies the convoy")
+	stage.player.position = stage.geometry.point(stage.geometry.markers.W01.position+Vector2(0,.6*stage.geometry.H))+Vector3.UP*.015
+	await frames(7)
+	key(KEY_E)
+	await frames(8)
+	check(story.progress==2 and stage.combat.gun.weapon_id=="stg44","STG pickup uses the interaction key")
+	stage.combat.gun.reserve = 23
+	check(stage.save_checkpoint("В деревне"),"checkpoint writes a second revision")
+	menu.return_to_menu()
+	await frames(5)
+	menu.continue_campaign()
+	await frames(15)
+	stage = menu.game
+	check(is_instance_valid(stage) and stage.story.progress==2 and stage.combat.gun.reserve==23,"continue restores saved objective and ammunition")
+	key(KEY_ESCAPE)
+	await frames(4)
+	check(paused and stage.death_menu.screen.visible,"Escape opens the native pause menu")
+	stage.death_menu.settings_button.pressed.emit()
+	key(KEY_ESCAPE)
+	await frames(4)
+	check(paused and not stage.death_menu.settings.visible,"Escape closes nested settings and keeps the menu open")
+	key(KEY_ESCAPE)
+	await frames(4)
+	check(not paused and not stage.death_menu.screen.visible,"Escape resumes from the pause menu")
+	stage.player.set_current_health(0)
+	await frames(4)
+	check(stage.death_menu.death_mode,"death shows the restart controls")
+	key(KEY_F8)
+	await frames(15)
+	stage = menu.game
+	check(stage.player.health>0 and stage.story.progress==2 and stage.combat.gun.reserve==23,"death restart restores the last checkpoint of this map")
+	story = stage.story
+	stage.player.set_invulnerable(true)
+	move_to_marker(stage,"O02")
+	await frames(3)
+	key(KEY_E)
+	await frames(4)
+	check(story.progress==3,"E starts the convoy defense")
+	var totals := [0,0,0]
+	var defeated := {}
+	story.wave_delay = 0.0
+	await frames(4)
+	if not story.wave_enemies.is_empty():
+		var lead: Node3D = story.wave_enemies[0]
+		var entry_x := lead.position.x
+		await frames(100)
+		check(lead.position.x>entry_x+.12,"the leading wave enemy advances from the left approach under its own movement")
+	else: check(false,"the first wave has an advancing enemy")
+	for step in 20:
+		if story.progress!=3: break
+		story.wave_delay=0.0
+		await frames(3)
+		for enemy in story.wave_enemies:
+			if defeated.has(enemy): continue
+			defeated[enemy] = true
+			totals[story.wave-1] += 1
+			enemy.set_current_health(0)
+	check(totals==[3,4,4] and story.progress==4,"convoy defense creates waves of 3, 4 and 4 and releases the objective after clearance")
+	for id in ["Q01","Q02"]:
+		move_to_marker(stage,id)
+		await frames(3)
+		key(KEY_E)
+		await frames(5)
+	check(story.progress==5 and story.collected.has("Q01") and story.collected.has("Q02"),"story items can be picked up after the defense")
+	move_to_marker(stage,"O03")
+	await frames(3)
+	for duration in [156,100,100]:
+		key(KEY_E)
+		await frames(duration)
+	check(story.progress==8,"repair, radio and boarding complete the evacuation")
+	check(story.evacuation.visible and stage.paused,"the evacuation screen stops the completed run")
+	quit(0 if failures==0 else 1)
+
+func move_to_marker(stage,id: String) -> void:
+	stage.player.position = stage.geometry.point(stage.geometry.markers[id].position)+Vector3.DOWN*.45
+	stage.player.velocity = Vector3.ZERO

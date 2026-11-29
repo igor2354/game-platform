@@ -10,6 +10,8 @@ static func write_file(path: String,settings: Dictionary) -> Error:
 	for section in SECTIONS:
 		# Older capture tools still provide the original four resources.
 		data[section] = CoreRagdollSettings.new().as_dictionary() if section == "ragdoll" and not settings.has(section) else settings[section].as_dictionary()
+	for section in settings:
+		if section not in SECTIONS: data[section] = settings[section].as_dictionary()
 	var file := FileAccess.open(path,FileAccess.WRITE)
 	if file == null: return FileAccess.get_open_error()
 	# Keep binary-float settings exact across export/import (including scaled profiles).
@@ -68,4 +70,33 @@ static func read_file(path: String,defaults: Dictionary) -> Dictionary:
 		candidate.apply_values(merged)
 		values[section] = candidate.as_dictionary()
 		adjusted = adjusted or values[section] != merged
+	for section in defaults:
+		if section in SECTIONS: continue
+		var extra := defaults[section].as_dictionary() as Dictionary
+		var error := _merge_profile(extra,data.get(section,{}),section)
+		if not error.is_empty(): return {"error":error}
+		defaults[section].apply_values(extra)
+		values[section] = defaults[section].as_dictionary()
+		adjusted = adjusted or values[section] != extra
 	return {"values":values,"adjusted":adjusted}
+
+static func _merge_profile(defaults: Dictionary,source: Variant,path: String) -> String:
+	if not source is Dictionary: return "%s: нужен раздел настроек." % path
+	for key in defaults:
+		if not source.has(key): continue
+		var value: Variant = source[key]
+		var fallback: Variant = defaults[key]
+		var field := "%s.%s" % [path,key]
+		if fallback is Dictionary:
+			var error := _merge_profile(fallback,value,field)
+			if not error.is_empty(): return error
+		elif fallback is bool:
+			if not value is bool: return "%s: нужно true или false." % field
+			defaults[key] = value
+		else:
+			if not (value is int or value is float) or not is_finite(float(value)):
+				return "%s: нужно конечное число." % field
+			if fallback is int and (float(value) != floorf(value) or absf(value) > 2147483647):
+				return "%s: нужно целое число." % field
+			defaults[key] = int(value) if fallback is int else float(value)
+	return ""

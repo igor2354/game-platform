@@ -5,6 +5,7 @@ extends Node2D
 var player: CoreMovementPlayer
 var tuning: CoreRagdollSettings
 var held_grenade: CoreGrenade
+var held_from_stock := false
 var charging := false
 var charge := 0.0
 var throw_progress := 0.0
@@ -28,6 +29,7 @@ func reset_state() -> void:
 		held_grenade.set_physics_process(false)
 		held_grenade.queue_free()
 	held_grenade = null
+	held_from_stock = false
 	charging = false
 	charge = 0
 	throw_progress = 0
@@ -38,7 +40,7 @@ func reset_state() -> void:
 	needs_release = trigger_held
 	refill()
 func prepare() -> bool:
-	if not tuning or not tuning.grenades_enabled or preparing() or count <= 0 or get_tree().paused or player.health <= 0 or player.pushing or player.climbing or player.parkour_active() or player.dash_left > 0 or player.slide_left > 0 or player.barrel_knockdown_left > 0 or (is_instance_valid(player.blast_ragdoll) and player.blast_ragdoll.active): return false
+	if not tuning or not tuning.grenades_enabled or preparing() or (count <= 0 and not tuning.grenades_infinite) or get_tree().paused or player.health <= 0 or player.pushing or player.climbing or player.parkour_active() or player.dash_left > 0 or player.slide_left > 0 or player.barrel_knockdown_left > 0 or (is_instance_valid(player.blast_ragdoll) and player.blast_ragdoll.active): return false
 	player.weapon.cancel_reload()
 	player.weapon.firing = false
 	player.weapon.aiming = false
@@ -60,7 +62,8 @@ func prepare() -> bool:
 	held_grenade = grenade
 	charge = 0
 	charging = false
-	count -= 1
+	held_from_stock = not tuning.grenades_infinite
+	if held_from_stock: count -= 1
 	needs_release = Input.is_action_pressed("core_fire")
 	trigger_held = needs_release
 	grenade.global_position = launch_origin()
@@ -75,7 +78,8 @@ func holster() -> bool:
 	held_grenade.hide()
 	held_grenade.queue_free()
 	held_grenade = null
-	count += 1
+	if held_from_stock: count += 1
+	held_from_stock = false
 	charging = false
 	charge = 0
 	throw_progress = 0
@@ -143,10 +147,13 @@ func throw_held(drop := false) -> bool:
 	var point := launch_origin()
 	var velocity := Vector2.ZERO if drop else launch_velocity()
 	last_launch = {"point":point,"velocity":velocity,"fuse":grenade.fuse_left,"gravity":tuning.grenade_gravity}
+	if held_from_stock and tuning.grenades_infinite: count += 1
+	elif not held_from_stock and not tuning.grenades_infinite: count = maxi(0,count-1)
 	throw_direction = velocity.normalized() if velocity.length() > 0 else Vector2(player.facing,0)
 	throw_progress = .001 if not drop else 0.0
 	grenade.launch(point,velocity)
 	held_grenade = null
+	held_from_stock = false
 	charge = 0
 	charging = false
 	throws += 1

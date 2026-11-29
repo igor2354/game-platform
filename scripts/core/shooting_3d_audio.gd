@@ -38,7 +38,7 @@ func impact(killed: bool) -> void:
  if not tuning.sound_enabled: return
  var audio: AudioStreamPlayer = kill_audio if killed else hit_audio
  audio.volume_db = tuning.kill_volume if killed else tuning.hit_volume
- audio.pitch_scale = cosmetic_rng.randf_range(.97,1.03) if killed else cosmetic_rng.randf_range(.92,1.08)
+ audio.pitch_scale = time_pitch()*(cosmetic_rng.randf_range(.97,1.03) if killed else cosmetic_rng.randf_range(.92,1.08))
  audio.play()
 func dry() -> void:
  if not tuning.sound_enabled: return
@@ -98,7 +98,7 @@ func _play_shot_sound(rounds_before: int) -> void:
  last_shot_sound_profile = shot_sound_profile(rounds_before)
  if not tuning.sound_enabled: return
  shot_audio.volume_db = tuning.shot_volume
- shot_audio.pitch_scale = last_shot_sound_profile.pitch*cosmetic_rng.randf_range(.98 if last_shot_sound_profile.low else .96,1.02 if last_shot_sound_profile.low else 1.04)
+ shot_audio.pitch_scale = time_pitch()*last_shot_sound_profile.pitch*cosmetic_rng.randf_range(.98 if last_shot_sound_profile.low else .96,1.02 if last_shot_sound_profile.low else 1.04)
  _update_shot_stream()
  var last_accent: bool = last_shot_sound_profile.last and tuning.last_shot_accent > 0
  var stg_final := last_accent and equipped_weapon_id == "stg44"
@@ -109,10 +109,17 @@ func _play_shot_sound(rounds_before: int) -> void:
   if magazine_empty_audio.stream != accent_stream:
    magazine_empty_audio.stream = accent_stream
   magazine_empty_audio.volume_db = tuning.shot_volume+linear_to_db(tuning.last_shot_accent)
+  magazine_empty_audio.pitch_scale = time_pitch()
   magazine_empty_audio.play()
   empty_sounds_played += 1
 func _play_reload_sound(kind: String) -> void:
  if not tuning.sound_enabled: return
  reload_audio.stream = STG_RELOAD.get(kind, reload_sounds[kind]) if equipped_weapon_id == "stg44" else reload_sounds[kind]
  reload_audio.volume_db = tuning.reload_volume
+ reload_audio.pitch_scale = time_pitch()
  reload_audio.play()
+
+func time_pitch() -> float:
+ if not is_instance_valid(gun.shooter): return 1.0
+ var manager = gun.shooter.get_parent().get("bullet_time")
+ return manager.audio_pitch() if is_instance_valid(manager) else 1.0

@@ -23,6 +23,10 @@ var flight_lift := 0.0
 var rendered_lift := 0.0
 var grenade_blend := 0.0
 var transition_left := 0.0
+var weight_lean := 0.0
+var last_horizontal_velocity := 0.0
+var last_fall_speed := 0.0
+var landing_compression := 0.0
 const TRANSITION_TIME := .18
 const SOLE_CLEARANCE := .0174
 const HEIGHT_METERS := 1.75
@@ -42,9 +46,11 @@ func _ready() -> void:
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
- var segments := [["pelvis","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
+ # Genesis pelvis and spine1 are siblings under hip. A physical pelvis alone
+ # leaves the entire upper body disconnected from the legs.
+ var segments := [["hip","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
  for prefix in ["r_","l_"]:
-  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.5,.05],[prefix+"thigh",prefix+"shin",6,.085],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
+  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.2,.05],[prefix+"hand",prefix+"mid3",.3,.04],[prefix+"thigh",prefix+"shin",6,.12],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
  death_ragdoll.prepare(rig,segments)
 func _joint(name: String) -> Vector3:
  return rig.get_bone_global_pose(indices[name]).origin
@@ -115,6 +121,18 @@ func apply_points(points: Dictionary) -> void:
 const REFERENCE = preload("res://resources/core/user_standing/retarget_3d_clips.gd")
 func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if death_ragdoll.active: return
+ var actor: Node = get_parent()
+ if delta > 0 and actor is CharacterBody3D:
+  var body := actor as CharacterBody3D
+  var acceleration: float = (body.velocity.x-last_horizontal_velocity)/delta
+  var wanted_lean := clampf(-acceleration*.006,-.06,.06) if body.is_on_floor() and mode in ["idle","walk","run","sprint"] else 0.0
+  weight_lean = move_toward(weight_lean,wanted_lean,delta*1.3)
+  last_horizontal_velocity = body.velocity.x
+  if mode == "jump": last_fall_speed = maxf(last_fall_speed,-body.velocity.y)
+  elif last_mode == "jump" and body.is_on_floor():
+   landing_compression = clampf(last_fall_speed*.01,.015,.055)
+   last_fall_speed = 0.0
+  landing_compression = move_toward(landing_compression,0.0,delta*.35)
  if delta>0:
   recoil_speed += (-160*recoil_body-22*recoil_speed)*minf(delta,.04)
   recoil_body = clampf(recoil_body+recoil_speed*minf(delta,.04),0,.015)
@@ -160,7 +178,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var slow: bool = get_parent() is CharacterBody3D and absf(get_parent().velocity.x) < RUN_TURN_SPEED
  feet.run_turn = running and slow and absf(angle_difference(rotation.y,yaw)) > RUN_TURN_START
  if feet.run_turn: flight_lift = 0
- var clip: String = "run" if mode=="sprint" else mode if REFERENCE.CLIPS.has(mode) else "idle"
+ var clip: String = "run" if mode=="sprint" else mode if REFERENCE.CLIPS.has(mode) else ("crouch" if mode=="get_up" else "idle")
  var frames: Array = REFERENCE.CLIPS[clip]
  var sample := fposmod(phase,1)*frames.size()*(.5 if mode=="sprint" else 1.0)
  var index := floori(sample)
@@ -169,6 +187,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var b: Dictionary = frames[(index+1)%int(cycle_frames)]
  var points := {}
  for key in a: points[key] = a[key].lerp(b[key],sample-index)
+ if mode=="get_up":
+  var ground: Dictionary = REFERENCE.CLIPS.crouch[0]
+  var upright: Dictionary = REFERENCE.CLIPS.idle[0]
+  for key in ground: points[key] = ground[key].lerp(upright[key],smoothstep(.24,1,phase))
  var neutral: Dictionary = REFERENCE.CLIPS.idle[0]
  var source_torso: float = neutral.Pelvis.distance_to(neutral.Neck)
  var native_pelvis := rig.get_bone_global_rest(indices.pelvis).origin
@@ -179,8 +201,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var source: Dictionary = points.duplicate(true)
  for key in points:
   if not key.ends_with("FootAxis"): points[key] = anchor+(points[key]-origin)*ratio
+ points.Pelvis.y += landing_compression*UNITS_PER_METER
  var torso: Vector2 = (source.Neck-source.Pelvis).normalized()
  if mode in ["run","sprint"]: torso = run_torso(phase,neutral,mode=="sprint")
+ if mode in ["idle","walk","run","sprint"]: torso = torso.rotated(weight_lean)
  points.Neck = points.Pelvis+torso*native_pelvis.distance_to(native_neck)*UNITS_PER_METER
  for side: String in SIDES:
   var prefix: String = SIDES[side]
@@ -199,6 +223,24 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  for key in points:
   if not key.ends_with("FootAxis"): points[key].y -= contact
  if mode == "climb": points = climb_points(phase)
+ if mode in ["ledge_hang","mantle","vault"]:
+  var traversal: RefCounted = actor.parkour
+  if traversal.active:
+   var ledge: Vector3 = actor.traversal_adapter.to3(traversal.ledge)
+   for side: String in SIDES:
+    var sign := 1.0 if side=="Near" else -1.0
+    var hand_contact := rig.to_local(ledge+Vector3(0,.04,.15*sign))
+    var hand := Vector2(hand_contact.z,-hand_contact.y)*UNITS_PER_METER
+    var reach := 1.0-smoothstep(.45,.85,phase) if mode!="ledge_hang" else 1.0
+    points[side+"Wrist"] = points[side+"Wrist"].lerp(hand,reach)
+    points[side+"Elbow"] = points[side+"Elbow"].lerp(hand+Vector2(-9,12),reach)
+    points[side+"Knee"] += Vector2(8,-8)*reach
+ if mode=="finisher":
+  var finish := sin(clampf(phase,0,1)*PI*.82)
+  points.Neck += Vector2(5,4)*finish
+  points.NearElbow += Vector2(8,-10)*finish
+  points.NearWrist += Vector2(17,-16)*finish
+  points.FarWrist += Vector2(-4,-5)*finish
  last_points = {}
  apply_points(points)
  if mode == "climb": climb_fingers()
@@ -248,7 +290,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  grenade_hands(delta)
 
 func grenade_hands(dt: float) -> void:
- var controller=get_parent().grenades
+ var controller=get_parent().grenades if "grenades" in get_parent() else null
  var wanted=controller!=null and controller.busy()
  grenade_blend=move_toward(grenade_blend,1.0 if wanted else 0.0,dt*7)
  if grenade_blend<=0 or not controller: return
@@ -316,6 +358,12 @@ func finish_pose(delta: float) -> void:
  for i in rig.get_bone_count():
   var target := rig.get_bone_pose(i)
   if pose_initialized and delta>0: target = rendered_pose[i].interpolate_with(target,weight)
+  if pose_initialized and delta>0 and i in [indices.r_shin,indices.l_shin]:
+   var previous_rotation := rendered_pose[i].basis.orthonormalized().get_rotation_quaternion()
+   var next_rotation := target.basis.orthonormalized().get_rotation_quaternion()
+   var turn := previous_rotation.angle_to(next_rotation)
+   if turn > deg_to_rad(18.0):
+    target.basis = Basis(previous_rotation.slerp(next_rotation,deg_to_rad(18.0)/turn))
   next.append(target)
   rig.set_bone_pose(i,target)
  rendered_pose = next

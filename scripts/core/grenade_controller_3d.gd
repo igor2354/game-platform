@@ -4,6 +4,7 @@ var stage: Node3D
 var player: CharacterBody3D
 var tuning: CoreRagdollSettings
 var held_grenade: RigidBody3D
+var held_from_stock=false
 var charging=false
 var charge=0.0
 var throw_progress=0.0
@@ -35,6 +36,7 @@ func reset_state():
  for blast in get_tree().get_nodes_in_group("core_explosions_3d"):
   if blast.stage==stage: blast.queue_free()
  held_grenade=null
+ held_from_stock=false
  charge=0
  charging=false
  throw_progress=0
@@ -45,9 +47,10 @@ func reset_state():
  trigger_held=needs_release
  refill()
 func blocked():
- return stage.paused or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
+ return stage.paused or stage.campaign_controls_locked() or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
 func prepare():
- if blocked() or not tuning.grenades_enabled or busy() or count<=0 or player.health<=0 or player.climbing or player.parkour.active or player.dash_left>0 or player.slide_left>0 or player.model.death_ragdoll.active: return false
+ if is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed): return false
+ if blocked() or not tuning.grenades_enabled or busy() or (count<=0 and not tuning.grenades_infinite) or player.health<=0 or player.climbing or player.parkour.active or player.dash_left>0 or player.slide_left>0 or player.model.death_ragdoll.active: return false
  var gun=stage.combat.gun
  gun.cancel_reload()
  gun.aiming=false
@@ -62,7 +65,8 @@ func prepare():
  stage.add_child(grenade)
  held_grenade=grenade
  grenade.global_position=launch_origin()
- count-=1
+ held_from_stock=not tuning.grenades_infinite
+ if held_from_stock: count-=1
  charge=0
  charging=false
  trigger_held=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
@@ -73,7 +77,8 @@ func holster():
  if not preparing() or held_grenade.fuse_started or blocked(): return false
  held_grenade.queue_free()
  held_grenade=null
- count+=1
+ if held_from_stock: count+=1
+ held_from_stock=false
  charge=0
  charging=false
  trajectory.clear()
@@ -123,8 +128,11 @@ func throw_held(drop=false):
  var point=launch_origin()
  var speed=player.velocity if drop else launch_velocity()
  last_launch={"point":point,"velocity":speed,"fuse":grenade.fuse_left,"gravity":tuning.grenade_gravity/U}
+ if held_from_stock and tuning.grenades_infinite: count+=1
+ elif not held_from_stock and not tuning.grenades_infinite: count=maxi(0,count-1)
  grenade.launch(point,speed)
  held_grenade=null
+ held_from_stock=false
  charge=0
  charging=false
  throws+=1

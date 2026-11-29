@@ -5,7 +5,9 @@ const ART = preload("res://scripts/campaign/art.gd")
 const RUINS = preload("res://resources/campaign/ruins.png")
 const MAIN = preload("res://resources/campaign/main_menu.webp")
 const BASE := Vector2(1600,900)
+const CHECKPOINTS := preload("res://scripts/campaign/checkpoints_3d.gd")
 @export var load_user_settings := true
+@export var checkpoint_path := CHECKPOINTS.SAVE_PATH
 var test_settings_directory := "" # Set before launch by profile-import tests only.
 var selected_weapon := "stg44"
 var selected_mode := "campaign"
@@ -157,6 +159,8 @@ func _main_menu() -> void:
 		button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new())
 		button.add_theme_stylebox_override("hover",_style(true,.10))
 		button.add_theme_stylebox_override("pressed",_style(true,.18))
+	if not CHECKPOINTS.read(checkpoint_path).is_empty():
+		_button("continue_campaign","Продолжить кампанию",Rect2(1159,555,374,58),continue_campaign)
 
 func _title(text: String,width: float) -> void:
 	var panel := _panel(Rect2(32,24,width,81),true)
@@ -172,16 +176,23 @@ func _levels() -> void:
 		_label(["Пролог","Пролог ver2","Хаб","Полигон-Терра"][index],Rect2(35,24,1000,58),40,card)
 		_label(["Первоначальный уровень","Новый лесной маршрут · окружение по блокингу","Безопасное убежище · блокинг","Разрушаемый грунт · без текстур"][index],Rect2(38,100,1000,40),25,card,Color("bdb29e"))
 	_button("back","‹  Назад",Rect2(40,820,220,58),func(): show_page("main"))
+	_button("village","MVP · Деревня",Rect2(875,800,475,58),func(): select_level("village"))
 
 func select_level(id: String) -> void:
-	if id not in ["prologue","prologue_v2","hub","terra"]: return
+	if id not in CHECKPOINTS.MAPS: return
 	selected_level = id
+	if id=="village":
+		selected_mode = "campaign"
+		selected_weapon = "m1911"
+		launch(true)
+		return
 	begin_selection(true)
 
 func _mode_caption() -> String:
 	if selected_mode == "polygon": return "ПОЛИГОН"
 	if selected_level == "terra": return "ПОЛИГОН-ТЕРРА"
 	if selected_level == "hub": return "ХАБ"
+	if selected_level == "village": return "ДЕРЕВНЯ"
 	return "ПРОЛОГ VER2" if selected_level == "prologue_v2" else "ПРОЛОГ · I"
 
 func select_weapon(id: String) -> void:
@@ -233,28 +244,44 @@ func begin_selection(campaign: bool) -> void:
 	selected_mode = "campaign" if campaign else "polygon"
 	show_page("weapons")
 
-func launch(campaign: bool, legacy := false) -> void:
+func continue_campaign() -> void:
+	var save := CHECKPOINTS.read(checkpoint_path)
+	if save.is_empty(): return
+	selected_level = save.map
+	selected_mode = "campaign"
+	selected_weapon = "m1911"
+	launch(true,false,true)
+
+func launch(campaign: bool, legacy := false,resume := false) -> void:
 	if busy or is_instance_valid(game): return
 	busy = true
 	stage.hide()
 	var scene_path := "res://scenes/main.tscn" if legacy else "res://scenes/core/polygon_3d.tscn"
-	if campaign: scene_path = "res://scenes/campaign/prologue_v2.tscn" if selected_level == "prologue_v2" else "res://scenes/campaign/prologue.tscn"
-	if campaign and selected_level == "terra": scene_path = "res://scenes/campaign/terra.tscn"
-	if campaign and selected_level == "hub": scene_path = "res://scenes/campaign/hub.tscn"
+	if campaign: scene_path = "res://scenes/campaign/%s_3d.tscn" % selected_level
+
+
 	game = load(scene_path).instantiate()
 	game.return_to_menu_requested.connect(return_to_menu)
+	game.restart_level_requested.connect(restart_current_level)
 	game.load_user_settings = load_user_settings
+	if campaign:
+		game.checkpoint_path = checkpoint_path
+		game.request_checkpoint = resume
 	if not test_settings_directory.is_empty():
 		for entry in [["settings_path","movement.cfg"],["shooting_settings_path","shooting.cfg"],["camera_settings_path","camera.cfg"],["zombie_settings_path","zombie.cfg"],["ragdoll_settings_path","ragdoll.cfg"]]:
 			game.set(entry[0],test_settings_directory.path_join(entry[1]))
-	if campaign or legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
+		if not legacy:
+			game.bullet_time_settings_path = test_settings_directory.path_join("bullet_time.cfg")
+			game.anatomical_settings_path = test_settings_directory.path_join("anatomical_damage.cfg")
+	if legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
 	add_child(game)
-	if campaign or legacy:
+	if legacy:
 		CATALOG.equip(game.player.weapon,selected_weapon)
 		game.shooting_overlay.defaults.apply_values(CATALOG.WEAPONS[CATALOG.index_for(selected_weapon)].values)
 		game.shooting_overlay._sync()
 		game.suppress_mouse_until_release = true
-	if not campaign and not legacy: game.combat.configure_loadout(selected_weapon)
+	if campaign: game.start_campaign(selected_weapon)
+	elif not legacy: game.combat.configure_loadout(selected_weapon)
 	else:
 		var loadout = preload("res://scripts/core/weapon_loadout.gd").new()
 		game.add_child(loadout)
@@ -286,6 +313,21 @@ func return_to_menu() -> void:
 	get_viewport().canvas_transform = Transform2D.IDENTITY
 	show_page("main")
 	busy = false
+
+func restart_current_level() -> void:
+	if busy or not is_instance_valid(game): return
+	busy = true
+	var legacy := game.scene_file_path == "res://scenes/main.tscn"
+	var campaign := game.scene_file_path.begins_with("res://scenes/campaign/")
+	var from_checkpoint: bool = campaign and game.player.health<=0 and CHECKPOINTS.read(checkpoint_path).get("map")==selected_level
+	get_tree().paused = false
+	Engine.time_scale = 1
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	game.queue_free()
+	await get_tree().process_frame
+	game = null
+	busy = false
+	launch(campaign,legacy,from_checkpoint)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(display_panel) and display_panel.visible: return

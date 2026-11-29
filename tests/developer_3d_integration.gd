@@ -33,6 +33,7 @@ func run():
   await process_frame
   check(dev._ui_overlays()[i].panel.is_visible_in_tree(),"shared page %d" % i)
  check(stage.combat.overlay.rows.has("reload_duration") and stage.combat.overlay.rows.has("camera_kick"),"existing shooting and recoil pages retained")
+ check(stage.combat.overlay.feature_toggles.has("spread_3d_enabled") and stage.combat.overlay.feature_toggles.has("spread_depth_enabled") and stage.combat.overlay.rows.has("spread_depth_ratio") and stage.combat.overlay.rows.has("spread_center_bias"),"3D spread controls visible in F2 weapon settings")
  ui.show_overlay(5)
  stage.player.set_current_health(24)
  ui._sync_health()
