@@ -17,10 +17,16 @@ var committed_direction := 1.0
 var damage_system: Node
 var wait_left := 0.0
 var assigned_goal := Vector3.INF
+var obstacle: RigidBody3D
+var obstacle_top := 0.0
+var obstacle_side := 1.0
+const PROP = preload("res://scripts/core/world_prop_3d.gd")
+const MAX_CRAWL_OBSTACLE := .95
 const U := 100.97598
 func _ready() -> void:
  is_zombie = true
  super._ready()
+ collision_mask = 1|2
  body_visual.hide()
  label.font_size = 24
 
@@ -85,7 +91,11 @@ func within_melee(direction: float) -> bool:
  var from := global_position+Vector3.UP*height
  var to := target.global_position+Vector3.UP*minf(height,target.capsule.height*.7)
  var ray := PhysicsRayQueryParameters3D.create(from,to,1|8,[get_rid()])
- return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+ var space := get_world_3d().direct_space_state
+ if not space.intersect_ray(ray).is_empty(): return false
+ # A crate at waist height still separates the actors below the strike ray.
+ return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+  global_position+Vector3.UP*.28,target.global_position+Vector3.UP*.28,8,[get_rid()])).is_empty()
 
 func safe_ground(direction: float, dt: float) -> bool:
  if not is_on_floor() or is_zero_approx(direction):
@@ -108,10 +118,27 @@ func biting() -> bool:
 
 func refresh() -> void:
  super.refresh()
- if health>0 and crawling() and knockdown_left<=0 and is_instance_valid(collision_shape):
+ var capsule := collision_shape.shape as CapsuleShape3D
+ capsule.height = .84 if crossing_obstacle() else 1.8
+ if crossing_obstacle(): collision_shape.position.y = .42
+ if health>0 and crawling() and not crossing_obstacle() and knockdown_left<=0 and is_instance_valid(collision_shape):
   collision_shape.rotation.z = PI*.5
   collision_shape.position.y = .30
  if is_instance_valid(label): label.position.y = .9 if crawling() else 2.1
+
+func crossing_obstacle() -> bool:
+ return is_instance_valid(obstacle)
+
+func finish_obstacle() -> void:
+ obstacle = null
+ refresh()
+
+func receive_kick(impulse: Vector3) -> void:
+ if health<=0 or has_node("BlastRecovery"): return
+ if crossing_obstacle(): finish_obstacle()
+ attack_left = 0.0
+ recovery = 0.0
+ knock_down(.52,impulse)
 
 func on_top_shove(dt: float) -> bool:
  if crawling() or biting() or not tuning.combat_enabled or not tuning.shove_enabled or shove_cooldown>0 or target.health<=0 or not is_on_floor() or not target.is_on_floor() or target.position.y-position.y<1.3 or target.position.y-position.y>2.0 or absf(target.position.x-position.x)>.39:
@@ -137,12 +164,16 @@ func _physics_process(dt: float) -> void:
  if is_instance_valid(damage_system): damage_system.tick(dt)
  if test_frozen or not is_instance_valid(target) or get_parent().stage.paused: return
  if health<=0:
+  if crossing_obstacle(): finish_obstacle()
   state = "dead"
   return
+ if crossing_obstacle() and (knockdown_left>0.0 or stun_left>0.0 or has_node("BlastRecovery")):
+  finish_obstacle()
  if has_node("BlastRecovery") or tick_disability(dt):
   attack_left = 0
   state = "knocked_down" if has_node("BlastRecovery") or knockdown_left>0 else "stunned"
   return
+ if crossing_obstacle() and crawl_over_prop(dt): return
  velocity.y = maxf(-30,velocity.y-18*dt)
  velocity.x = 0
  recovery = maxf(0,recovery-dt)
@@ -176,9 +207,60 @@ func _physics_process(dt: float) -> void:
   if not on_top_shove(dt):
    move_awareness(dt,visible_target,close_contact,direction)
  if crawling(): try_crawl_step(dt)
+ if not is_zero_approx(velocity.x) and try_prop_obstacle(signf(velocity.x),dt):
+  return
  advance_motion()
  position.z = 0
  label.text = "%s · %d HP" % [state,health]
+
+func try_prop_obstacle(direction: float, dt: float) -> bool:
+ var ahead := Vector3.RIGHT*direction
+ var space := get_world_3d().direct_space_state
+ var front := {}
+ for height: float in [.07,.24]:
+  var origin := global_position+Vector3.UP*height
+  var probe := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+   origin,origin+ahead*(.49+absf(velocity.x)*dt),1|8,[get_rid()]))
+  if probe.is_empty(): continue
+  if front.is_empty() or absf(probe.position.x-position.x)<absf(front.position.x-position.x): front = probe
+ if front.is_empty() or not front.collider is PROP: return false
+ velocity.x = 0.0
+ var edge: Vector3 = front.position+ahead*.035
+ var top := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+  Vector3(edge.x,global_position.y+MAX_CRAWL_OBSTACLE,edge.z),edge,1|8,[get_rid()]))
+ if not top.is_empty() and top.collider==front.collider and top.normal.y>.65:
+  obstacle = front.collider
+  obstacle_top = top.position.y+.012
+  obstacle_side = direction
+  refresh()
+  crawl_over_prop(dt)
+ else:
+  advance_motion()
+ return true
+
+func crawl_over_prop(dt: float) -> bool:
+ if obstacle.is_queued_for_deletion() or obstacle.linear_velocity.length_squared()>1.0 or obstacle_top>global_position.y+MAX_CRAWL_OBSTACLE:
+  finish_obstacle()
+  return false
+ state = "crawl_obstacle"
+ facing = obstacle_side
+ var lift := obstacle_top-global_position.y
+ var direction := Vector3.RIGHT*obstacle_side
+ var extent: float = obstacle.dimensions.x*.5
+ var exit_x := obstacle.global_position.x+obstacle_side*(extent+.32)
+ var remaining := (exit_x-global_position.x)*obstacle_side
+ if remaining<=.003:
+  finish_obstacle()
+  velocity = Vector3.ZERO
+  return false
+ var step := Vector3.UP*minf(1.7*dt,lift) if lift>.002 else direction*minf(dt*.85,remaining)
+ if test_move(global_transform,step,null,.001,true):
+  velocity = Vector3.ZERO
+  if lift>.002: finish_obstacle()
+  return true
+ move_and_collide(step,false,.001)
+ velocity = step/maxf(dt,.001)
+ return true
 
 func move_awareness(dt: float, visible_target: bool, close_contact: bool, direction: float) -> void:
  var desired := home
@@ -249,6 +331,7 @@ func try_crawl_step(dt: float) -> void:
  velocity.y = 0.0
 
 func reset() -> void:
+ if crossing_obstacle(): finish_obstacle()
  super.reset()
  if is_instance_valid(damage_system): damage_system.reset()
  velocity = Vector3.ZERO

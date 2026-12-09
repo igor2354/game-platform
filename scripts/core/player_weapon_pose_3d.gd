@@ -52,11 +52,14 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
   var progress: float = 1-c.gun.reload_left/c.gun.reload_duration_active
   pitch = lerpf(pitch,deg_to_rad(25),sin(progress*PI)*.7)
  elif mode=="sprint": pitch = -.25
+ elif mode=="kick": pitch = -.65
  else: pitch = lerpf(pitch,deg_to_rad(-48),calm)
  var frame: Basis = m.global_basis.orthonormalized()
- var axis := frame*Vector3(0,sin(pitch),cos(pitch))
- var axis_calm: float = 0.0 if c.gun.firing or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) else calm
- if mode in ["run","sprint"]: axis_calm = 1.0
+ # In low carry the longer receiver crosses the body towards the free hand.
+ var cross_body := calm*.32 if c.gun.weapon_id=="stg44" and mode!="sprint" else 0.0
+ var axis := (frame*Vector3(cross_body,sin(pitch),cos(pitch))).normalized()
+ var axis_calm: float = 0.0 if c.gun.firing or Input.is_action_pressed("core_fire") else calm
+ if mode in ["run","sprint","kick"]: axis_calm = 1.0
  if mode!="sprint" and axis_calm<.999:
   var requested: Vector3 = c.aim_direction
   if c.gun.reload_left>0: requested = Vector3(c.aim_facing*cos(pitch),sin(pitch),0)
@@ -73,36 +76,76 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
  var shoulder: Vector3 = m.rig.to_global(m._joint("r_upperarm"))
  var steep := smoothstep(.6,.95,absf(sin(pitch)))
  # Inner shoulder pocket horizontally, outside the head/torso at steep pitch.
- var pocket := shoulder+frame*Vector3(lerpf(.025,-.05,steep),-.045,.015)
+ var horizontal_ads := ads*(1.0-smoothstep(.15,.43,absf(sin(pitch))))
+ var raised_clearance := .050*smoothstep(.80,.874,sin(pitch))
+ var pocket := shoulder+frame*Vector3(lerpf(.049,-.05,steep)-raised_clearance,lerpf(-.045,.035,ads*(1-steep)),lerpf(.015,.088,horizontal_ads))
  var pelvis: Vector3 = m.rig.to_global(m._joint("pelvis"))
  var hip_stock := pelvis+frame*Vector3(-.13,.20,-.02)
- var carry_stock := shoulder+frame*Vector3(-.015,-.035,.015)
+ var carry_stock := shoulder+frame*Vector3(-.075,-.015,.145)
  var stock := hip_stock.lerp(pocket,ads).lerp(carry_stock,calm)
  if c.gun.reload_left>0: stock = pocket+frame*Vector3(-.035,-.08,.08)
  if mode=="sprint": stock = carry_stock
- if c.gun.weapon_id=="m1911": stock = shoulder+frame*Vector3(-.025,lerpf(-.12,.015,ads),lerpf(.30,.50,ads))
+ if c.gun.weapon_id=="m1911" and c.gun.reload_left>0:
+  var cycle: float = 1.0-c.gun.reload_left/c.gun.reload_duration_active
+  var working := smoothstep(0.0,.17,cycle)*(1.0-smoothstep(.86,1.0,cycle))
+  stock = shoulder+frame*Vector3(-.030,-.19+.055*working,.265+.025*working)
+ if c.gun.weapon_id=="m1911" and c.gun.reload_left<=0 and mode not in ["sprint","kick"]:
+  # In ADS the pistol moves with the line from the eye, instead of rotating
+  # around a fixed wrist point. In hip fire the hands stay near the waist.
+  if ads>.001: sight_head(m,c,pitch,ads,steep)
+  var eye: Vector3 = m.rig.to_global(m._joint("r_eye"))
+  var rear_sight := Vector3(-.020,.066,0)
+  var sight_stock: Vector3 = eye+axis*lerpf(.30,.23,steep)-up*.018-c.pivot.global_basis*(rear_sight-butt(c))
+  var pistol_hip := pelvis+frame*Vector3(-.045,.22,.33)
+  stock = pistol_hip.lerp(sight_stock,ads).lerp(shoulder+frame*Vector3(-.03,-.23,.27),calm)
  c.pivot.global_position = stock-c.pivot.global_basis*butt(c)
  # Stock stays at the shoulder; recoil is transmitted through the body layer.
  protect_body(m,c)
- if ads>.001 and c.gun.reload_left<=0 and mode!="sprint": sight_head(m,c,pitch,ads,steep)
+ if c.gun.reload_left<=0 and not c.inspection.active() and axis_calm<.01 and absf(angle_difference(m.weapon_target_yaw,m.rotation.y))<.20:
+  c.align_weapon_to_cursor(c.pivot.to_global(butt(c)))
+  axis = c.pivot.global_basis.x
+  up = c.pivot.global_basis.y
+ if ads>.001 and c.gun.weapon_id!="m1911" and c.gun.reload_left<=0 and mode not in ["sprint","kick"]: sight_head(m,c,pitch,ads,steep)
  c.mount_player_position = c.stage.player.position
  var world_scale: float = m.rig.global_basis.get_scale().x
  var right_palm: float = world_scale*m._joint("r_hand").distance_to(m._joint("r_hand_anchor"))
  var left_palm: float = world_scale*m._joint("l_hand").distance_to(m._joint("l_hand_anchor"))
  var support: Vector3 = c.front_grip
+ var support_axis := axis
  if c.gun.reload_left>0: support = c.reload_support
  elif c.gun.weapon_id!="m1911":
   var left: Vector3 = m.rig.to_global(m._joint("l_upperarm"))
-  var reach: float = world_scale*(m._joint("l_upperarm").distance_to(m._joint("l_forearm"))+m._joint("l_forearm").distance_to(m._joint("l_hand")))-.008
+  var reach: float = world_scale*(m._joint("l_upperarm").distance_to(m._joint("l_forearm"))+m._joint("l_forearm").distance_to(m._joint("l_hand")))-.020
   var base: Vector3 = c.pivot.to_global(Vector3(0,support.y,support.z))-axis*left_palm
   var center: float = (left-base).dot(axis)
   var perpendicular: float = (left-base).length_squared()-center*center
   var extent := sqrt(maxf(0,reach*reach-perpendicular))
-  support.x = clampf(support.x,maxf(.06,center-extent),maxf(.06,center+extent))
+  support.x = clampf(support.x,maxf(.012,center-extent),maxf(.012,center+extent))
+ if c.inspection.active():
+  var weight: float = c.inspection.pose_weight()
+  c.pivot.global_transform = c.pivot.global_transform.interpolate_with(c.inspection.hold_pose(frame,shoulder,c.rear_grip),weight)
+  axis = c.pivot.global_basis.x
+  up = c.pivot.global_basis.y
+  var magazine: Vector3 = c.inspection_magazine(c.inspection.visual_offset())
+  var touch: float = c.inspection.hand_weight()
+  support = support.lerp(magazine+Vector3(.003,-.012,-.022),touch)
+  support_axis = axis.slerp((axis*.55+up*.82).normalized(),touch).normalized()
+  inspection_look(m,c,weight)
  var rear_axis := (axis+up*.08).normalized()
  m.grasp_points.assign([c.pivot.to_global(c.rear_grip),c.pivot.to_global(support)])
- m.palm_axes.assign([rear_axis,axis])
- m.weapon_grips = [m.grasp_points[0]-rear_axis*right_palm,m.grasp_points[1]-axis*left_palm]
+ m.palm_axes.assign([rear_axis,support_axis])
+ m.weapon_grips = [m.grasp_points[0]-rear_axis*right_palm,m.grasp_points[1]-support_axis*left_palm]
+
+static func inspection_look(m: Node3D,c: Node3D,weight: float) -> void:
+ var head: Transform3D = m.rig.get_bone_global_pose(m.indices.head)
+ var neck: Transform3D = m.rig.get_bone_global_pose(m.indices.neck1)
+ sight_head(m,c,-.49,.6,0.0)
+ var neck_target: Transform3D = m.rig.get_bone_global_pose(m.indices.neck1)
+ var look: Basis = m.rig.get_bone_global_pose(m.indices.head).basis
+ m.rig.set_bone_global_pose(m.indices.neck1,neck.interpolate_with(neck_target,weight))
+ var partial: Transform3D = m.rig.get_bone_global_pose(m.indices.head)
+ partial.basis = head.basis.slerp(look,weight)
+ m.rig.set_bone_global_pose(m.indices.head,partial)
 
 static func sight_head(m: Node3D,c: Node3D,pitch: float,ads: float,steep: float) -> void:
  var head_index: int = m.indices.head
@@ -128,15 +171,14 @@ static func hands(m: Node3D) -> void:
   roll_forearm(m,prefix,c.pivot.global_basis.y)
   orient_hand(m,prefix,axis,c.pivot.global_basis.y)
   for finger in ["index","mid","ring","pinky"]:
-   var base_pose: Transform3D = m.rig.get_bone_global_pose(m.indices[prefix+finger+"1"])
-   var grip_center: Vector3 = m.rig.to_local(m.grasp_points[0 if prefix=="r_" else 1])
-   var bend_sign := 1.0 if base_pose.basis.x.cross(base_pose.basis.y).dot(grip_center-base_pose.origin)>=0 else -1.0
    for segment in [1,2,3]:
     var name: String = prefix+finger+str(segment)
     if not m.indices.has(name): continue
-    var curl := .85 if segment==1 else 1.05
+    var curl: float = [.48,.91,.58][segment-1]
     if prefix=="r_" and finger=="index": curl = (.55 if segment==1 else .85) if c.gun.aiming or c.gun.firing else .08
-    m.rig.set_bone_pose_rotation(m.indices[name],Quaternion(Vector3.RIGHT,curl*bend_sign))
+    # Sofia's finger rigs all use +Z outwards. Flex towards the palm.
+    var rest: Quaternion = m.rig.get_bone_rest(m.indices[name]).basis.get_rotation_quaternion()
+    m.rig.set_bone_pose_rotation(m.indices[name],rest*Quaternion(Vector3.RIGHT,-curl))
   if prefix=="r_" and (c.gun.aiming or c.gun.firing):
    var trigger: Vector3 = c.pivot.to_global(Vector3(.035,-.016,.009) if c.gun.weapon_id=="m1911" else Vector3(.080,-.065,.009) if c.gun.weapon_id=="mp40" else Vector3(.085,-.086,.009))
    var knuckle: Vector3 = trigger-c.pivot.global_basis.x*.012

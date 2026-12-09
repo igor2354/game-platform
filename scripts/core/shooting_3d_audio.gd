@@ -14,6 +14,9 @@ var reload_audio: AudioStreamPlayer
 var hit_audio: AudioStreamPlayer
 var kill_audio: AudioStreamPlayer
 var reload_sounds := {}
+var inspect_sounds := {}
+var inspect_audio: AudioStreamPlayer
+var inspection_cue_played := 0
 var empty_sounds_played := 0
 var last_shot_sound_profile := {}
 var voices := {}
@@ -33,6 +36,10 @@ func _ready() -> void:
  kill_audio = voices.kill
  procedural_shot = shot_audio.stream
  procedural_empty = magazine_empty_audio.stream
+ inspect_audio = AudioStreamPlayer.new()
+ add_child(inspect_audio)
+ for cue in ["grip","lift","seat"]:
+  inspect_sounds[cue] = CoreCombatAudio.make_stream("inspect_"+cue)
 func capacity() -> int: return clampi(tuning.magazine_capacity,1,150)
 func impact(killed: bool) -> void:
  if not tuning.sound_enabled: return
@@ -118,6 +125,18 @@ func _play_reload_sound(kind: String) -> void:
  reload_audio.volume_db = tuning.reload_volume
  reload_audio.pitch_scale = time_pitch()
  reload_audio.play()
+
+func play_inspection(cue: String) -> void:
+ if not tuning.sound_enabled: return
+ inspect_audio.stream = inspect_sounds[cue]
+ inspect_audio.volume_db = tuning.reload_volume+(-12.0 if cue=="grip" else -7.0)
+ var pitch := float({"m1911":1.24,"mp40":1.07,"stg44":.96,"svt":.86}.get(equipped_weapon_id,1.0))
+ inspect_audio.pitch_scale = time_pitch()*pitch*cosmetic_rng.randf_range(.97,1.03)
+ inspection_cue_played += 1
+ inspect_audio.play()
+
+func stop_inspection() -> void:
+ if is_instance_valid(inspect_audio): inspect_audio.stop()
 
 func time_pitch() -> float:
  if not is_instance_valid(gun.shooter): return 1.0

@@ -19,17 +19,24 @@ var movement_overlay: CoreMovementOverlay
 var camera_overlay: CoreMovementOverlay
 var hud: Label
 var inspection := false
+var camera_close_blend := 0.0
 var paused := false
 var respawns := 0
 var look_direction := 1.0
+var camera_fire_left := 0.0
+var combat_framing := 0.0
+var retreat_framing := 0.0
+var sprint_framing := 0.0
 var camera_kick := Vector2.ZERO
 var camera_shake := 0.0
 var camera_phase := 0.0
-var camera_effect_offset := Vector3.ZERO
-var camera_view_offset := Vector3.ZERO
-var camera_pitch := 0.0
-var camera_pitch_initialized := false
+var camera_center := Vector3.ZERO
+const GAMEPLAY_CAMERA_PITCH := PI * 1.65 / 180.0
+var camera_initialized := false
 var map_panel: Control
+var teleport_map: Control
+const CONTROLS = preload("res://scripts/ui/control_bindings.gd")
+var control_labels := {}
 var map_button: Button
 var map_was_paused := false
 var game_hud: Control
@@ -51,17 +58,7 @@ func campaign_controls_locked() -> bool:
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("1c252d"))
-	if not InputMap.has_action("core_bullet_time"):
-		InputMap.add_action("core_bullet_time")
-		var bullet_key := InputEventKey.new()
-		bullet_key.physical_keycode = KEY_V
-		InputMap.action_add_event("core_bullet_time", bullet_key)
-	for action in {"core_left":[KEY_A,KEY_LEFT],"core_right":[KEY_D,KEY_RIGHT],"core_up":[KEY_W,KEY_UP],"core_down":[KEY_S,KEY_DOWN],"core_jump":[KEY_SPACE],"core_walk":[KEY_CTRL],"core_sprint":[KEY_SHIFT],"core_crouch":[KEY_C],"core_dash":[KEY_ALT],"core_reset":[KEY_F8],"core_interact":[KEY_E],"core_pause":[KEY_ESCAPE]}:
-		if not InputMap.has_action(action): InputMap.add_action(action)
-		for key in {"core_left":[KEY_A,KEY_LEFT],"core_right":[KEY_D,KEY_RIGHT],"core_up":[KEY_W,KEY_UP],"core_down":[KEY_S,KEY_DOWN],"core_jump":[KEY_SPACE],"core_walk":[KEY_CTRL],"core_sprint":[KEY_SHIFT],"core_crouch":[KEY_C],"core_dash":[KEY_ALT],"core_reset":[KEY_F8],"core_interact":[KEY_E],"core_pause":[KEY_ESCAPE]}[action]:
-			var event := InputEventKey.new()
-			event.physical_keycode = key
-			if not InputMap.action_has_event(action,event): InputMap.action_add_event(action,event)
+	preload("res://scripts/ui/control_bindings.gd").access(get_tree(),load_user_settings)
 	player.geometry = geometry
 	var defaults: CoreMovementSettings = player.tuning.duplicate(true)
 	if load_user_settings: player.tuning.load_saved(settings_path)
@@ -132,6 +129,8 @@ func _ready() -> void:
 	prop_prompt.hide()
 	layer.add_child(prop_prompt)
 	build_map(layer)
+	CONTROLS.access(get_tree()).changed.connect(_refresh_control_labels)
+	_refresh_control_labels()
 	developer = preload("res://scripts/core/developer_native_3d.gd").new()
 	add_child(developer)
 	player.reset()
@@ -147,6 +146,11 @@ func _ready() -> void:
 	death_menu.resume_requested.connect(resume_game)
 	death_menu.restart_requested.connect(_restart_level)
 	death_menu.menu_requested.connect(_return_to_menu)
+	death_menu.add_debug_menu(_open_teleport_map,func():
+		return player.health>0 and not player.model.death_ragdoll.active and not campaign_controls_locked()
+	)
+	death_menu.add_debug_weapons(preload("res://scripts/campaign/catalog.gd").WEAPONS,
+		func(): return combat.gun.weapon_id, combat.loadout.debug_equip, combat.gun.refill_ammunition)
 	doors_3d = preload("res://scripts/core/doors_3d.gd").new()
 	add_child(doors_3d)
 	var visibility_3d=preload("res://scripts/core/blocking_visibility_3d.gd").new()
@@ -158,8 +162,8 @@ func _restart_level() -> void:
 	if restart_level_requested.has_connections():
 		restart_level_requested.emit()
 	else:
-		combat.reset_test_world()
 		player.reset()
+		combat.reset_test_world()
 		respawns += 1
 
 func _return_to_menu() -> void:
@@ -172,37 +176,50 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("core_reset") and not event.is_echo(): _restart_level()
 	if event is InputEventKey and event.is_pressed(): get_viewport().set_input_as_handled()
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(death_menu) and death_menu.death_mode: return
-	if map_panel.visible and event.is_pressed() and not event.is_echo() and event.physical_keycode in [KEY_M,KEY_ESCAPE]:
+	if map_panel.visible and (event.is_action_pressed("core_map") or event.is_action_pressed("core_pause")):
 		close_map()
 		get_viewport().set_input_as_handled()
 		return
 	if map_panel.visible: return
-	if event.is_action("core_bullet_time") and not event.is_echo():
-		if event.is_pressed() and not paused and not (is_instance_valid(developer) and developer.developer_mode.enabled): bullet_time.begin_manual()
-		elif not event.is_pressed(): bullet_time.release_manual()
+	if event.is_action_pressed("core_bullet_time"):
+		if not paused and not campaign_controls_locked() and not game_hud.editing and not developer.developer_mode.enabled:
+			bullet_time.begin_manual()
 		get_viewport().set_input_as_handled()
 		return
 	if not event.is_pressed() or event.is_echo(): return
 	if is_instance_valid(developer) and developer.handle_key(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event.physical_keycode == KEY_M:
+	if event.is_action_pressed("core_fullscreen"):
+		preload("res://scripts/ui/display_options.gd").access(get_tree()).toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("core_map"):
 		open_map()
 		get_viewport().set_input_as_handled()
 		return
-	if event.physical_keycode == KEY_TAB: inspection = not inspection
-	if event.physical_keycode == KEY_ESCAPE:
+	if event.is_action_pressed("core_camera_view"):
+		if not paused and not campaign_controls_locked():
+			inspection = not inspection
+			get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("core_pause"):
 		if paused: return
 		pause_game()
 		get_viewport().set_input_as_handled()
 		return
-	if event.physical_keycode == KEY_G and not paused and not developer.developer_mode.enabled and not game_hud.editing:
-		props_3d.toggle_grab(event.shift_pressed)
-		get_viewport().set_input_as_handled()
-		return
-	if event.physical_keycode == KEY_E:
+	if not paused and not developer.developer_mode.enabled and not game_hud.editing:
+		if event.is_action_pressed("core_kick"):
+			props_3d.queue_kick()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("core_lift",false,true) or event.is_action_pressed("core_grab"):
+			props_3d.handle_grab_key(event.is_action_pressed("core_lift",false,true))
+			get_viewport().set_input_as_handled()
+			return
+	if event.is_action_pressed("core_interact"):
 		if not doors_3d.nearest().is_empty():
 			get_viewport().set_input_as_handled()
 			doors_3d.interact()
@@ -217,14 +234,24 @@ func _process(dt: float) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	player.set_physics_process(not paused and not (is_instance_valid(game_hud) and game_hud.editing) and not (focus is LineEdit or focus is TextEdit))
 	player.update_render_offset()
-	update_camera(dt)
+	if not paused: update_camera(dt)
 	var carrying := is_instance_valid(props_3d.grabbed)
 	prop_prompt.visible = not paused and player.health>0 and not developer.developer_mode.enabled and not game_hud.editing and (carrying or props_3d.grab_available)
 	if carrying:
-		prop_prompt.text = "A/D — нести · G — поставить" if props_3d.carrying else "A/D — двигать · G — отпустить"
+		prop_prompt.text = "%s — нести · %s — поставить" % [control_labels.move,control_labels.grab] if props_3d.carrying else "%s — двигать · %s — отпустить" % [control_labels.move,control_labels.grab]
 	else:
-		prop_prompt.text = "G — взять предмет · Shift+G — поднять ящик"
-	hud.text = "ПОЛИГОН 3D · %s · %.2f м/с · Спринт %.1f / %.1f\nA/D · Ctrl ходьба · Shift спринт · C присед/подкат · Alt дэш · W/S лестница\nSpace прыжок/подъём · F3 движение · F5 камера · F10 рэгдолл · Tab ракурс · E переход · F8 старт%s" % [player.mode,absf(player.velocity.x),player.reserve*player.tuning.sprint_duration,player.tuning.sprint_duration," · ПАУЗА" if paused else ""]
+		prop_prompt.text = "%s — взять · %s — поднять ящик" % [control_labels.grab,control_labels.lift]
+		if player.tuning.kick_3d_enabled: prop_prompt.text += " · %s — пинок" % control_labels.kick
+	hud.text = "ПОЛИГОН 3D · %s · %.2f м/с · Спринт %.1f / %.1f%s\n%s" % [player.mode,absf(player.velocity.x),player.reserve*player.tuning.sprint_duration,player.tuning.sprint_duration," · ПАУЗА" if paused else "",control_labels.help]
+
+func _refresh_control_labels() -> void:
+	control_labels.move = "%s / %s" % [CONTROLS.caption("core_left"),CONTROLS.caption("core_right")]
+	control_labels.grab = CONTROLS.caption("core_grab")
+	control_labels.lift = CONTROLS.caption("core_lift")
+	control_labels.kick = CONTROLS.caption("core_kick") if CONTROLS.has_binding("core_kick") else "%s дважды" % control_labels.grab
+	control_labels.help = "%s движение · %s присед · %s подкат · %s ракурс · %s переход · %s старт" % [
+		control_labels.move,CONTROLS.caption("core_crouch"),CONTROLS.caption("core_slide") if CONTROLS.has_binding("core_slide") else CONTROLS.caption("core_crouch"),CONTROLS.caption("core_camera_view"),CONTROLS.caption("core_interact"),CONTROLS.caption("core_reset")]
+	map_button.text = "Карта уровня · %s" % CONTROLS.caption("core_map")
 
 func _bullet_time_impact(hit: Dictionary, _direction: Vector3, damage: float, target_hit: bool, killed: bool) -> void:
 	if not target_hit or damage <= 0.0: return
@@ -239,43 +266,6 @@ func reset_bullet_time() -> void:
 	if is_instance_valid(bullet_time): bullet_time.cancel()
 	if is_instance_valid(bullet_time_actions): bullet_time_actions.reset()
 
-func roof_safe_pitch(anchor: Vector3, yaw: float, desired: float) -> float:
-	if not camera_settings.camera_roof_adapt_3d or desired <= 0.0:
-		return desired
-	var space := get_world_3d().direct_space_state
-	var head: Vector3 = anchor + Vector3.UP * (.15 if player.model.death_ragdoll.active and camera_settings.camera_follow_ragdoll else player.capsule.height + .12)
-	var depth := camera_settings.camera_distance_3d
-	var sideways := Vector3(sin(yaw),0,cos(yaw))
-	var limit := roof_pitch_at(space,head,sideways,desired,depth)
-	if is_zero_approx(limit): return limit
-	# Widen the look-ahead with speed so the change starts before a fast entry.
-	var ahead := clampf(absf(player.velocity.x)*.7+1.0,2.5,9.0)
-	var side: float = signf(player.velocity.x) if absf(player.velocity.x)>.1 else player.facing
-	for span in [ahead,-2.5]:
-		for fraction in [.25,.5,.75,1.0]:
-			var weight := smoothstep(0.0,1.0,fraction)
-			if desired*weight>=limit: break
-			var probe: Vector3 = head + Vector3.RIGHT*(side*span*fraction)
-			var ceiling := roof_pitch_at(space,probe,sideways,desired,depth)
-			limit = minf(limit,lerpf(ceiling,desired,weight))
-	return limit
-
-func roof_pitch_at(space: PhysicsDirectSpaceState3D, head: Vector3, sideways: Vector3, desired: float, depth: float) -> float:
-	var roof := space.intersect_ray(PhysicsRayQueryParameters3D.create(head,head+Vector3.UP*(sin(desired)*depth),1))
-	if roof.is_empty() or roof.normal.y > -.4:
-		return desired
-	var ray := PhysicsRayQueryParameters3D.create(head,head,1)
-	ray.to = head + (sideways*cos(desired)+Vector3.UP*sin(desired))*depth
-	if space.intersect_ray(ray).is_empty(): return desired
-	var low := 0.0
-	var high := desired
-	for step in 5:
-		var angle := (low+high)*.5
-		ray.to = head + (sideways*cos(angle)+Vector3.UP*sin(angle))*depth
-		if space.intersect_ray(ray).is_empty(): low = angle
-		else: high = angle
-	return low
-
 func framed_x(x: float, zoom: float) -> float:
 	if not camera_settings.limit_to_level:
 		return x
@@ -285,37 +275,67 @@ func framed_x(x: float, zoom: float) -> float:
 	var right: float = (bounds.y-half_width)/geometry.U
 	return clampf(x,left,right) if left <= right else (left+right)*.5
 
+func camera_framing_zoom() -> float:
+	return maxf(.1,camera_settings.zoom)*lerpf(1.0,camera_settings.camera_close_zoom_3d,camera_close_blend)
+
 func update_camera(dt: float) -> void:
-	camera.position -= camera_effect_offset
-	camera_effect_offset = Vector3.ZERO
 	if not camera_settings.camera_enabled: return
-	look_direction = move_toward(look_direction,player.facing,2*dt/maxf(.001,camera_settings.look_turn_duration))
-	var zoom := maxf(.1,camera_settings.zoom)
+	var snap := not camera_initialized or dt>=1.0
+	dt = minf(dt,.05)
+	camera_fire_left = 0.0 if snap else maxf(0.0,camera_fire_left-dt)
+	var moving: bool = absf(player.velocity.x)>.15
+	var view_direction := signf(player.velocity.x) if moving else 0.0
+	var sprint_view: bool = moving and player.mode=="sprint"
+	var combat_view: bool = is_instance_valid(combat) and player.health>0 and not player.model.death_ragdoll.active and (combat.gun.firing or camera_fire_left>0.0 or combat.gun.aiming)
+	var can_retreat: bool = is_instance_valid(combat) and player.health>0 and not player.model.death_ragdoll.active and not combat.holstered and combat.gun.tuning.weapon_enabled and not player.climbing and not player.grenades.busy() and not sprint_view
+	var retreat_view: bool = can_retreat and ((moving and player.velocity.x*combat.aim_facing<0.0) or (not moving and retreat_framing>.5))
+	if (combat_view or retreat_view) and not sprint_view: view_direction = combat.aim_facing
+	var combat_target := 1.0 if combat_view else 0.0
+	combat_framing = combat_target if snap else move_toward(combat_framing,combat_target,dt/.15)
+	retreat_framing = (1.0 if retreat_view else 0.0) if snap else move_toward(retreat_framing,1.0 if retreat_view else 0.0,dt/.20)
+	sprint_framing = (1.0 if sprint_view else 0.0) if snap else move_toward(sprint_framing,1.0 if sprint_view else 0.0,dt/.20)
+	if view_direction != 0.0:
+		look_direction = move_toward(look_direction,view_direction,2*dt/maxf(.001,camera_settings.look_turn_duration))
+	var close_target := 1.0 if inspection else 0.0
+	camera_close_blend = close_target if snap else lerpf(camera_close_blend,close_target,1-exp(-10*dt))
+	if absf(camera_close_blend-close_target)<.001: camera_close_blend = close_target
+	var zoom := camera_framing_zoom()
 	var follow_position: Vector3 = player.position + player.render_offset
-	if camera_settings.camera_follow_ragdoll and player.model.death_ragdoll.active:
+	var following_ragdoll: bool = camera_settings.camera_follow_ragdoll and player.model.death_ragdoll.active
+	if following_ragdoll:
 		for body in player.model.death_ragdoll.bodies:
 			if body.bone_name == "hip":
 				follow_position = body.global_position
 				break
-	var center: Vector3 = follow_position + Vector3((camera_settings.offset_x+look_direction*camera_settings.look_ahead)/geometry.U/zoom,-camera_settings.offset_y/geometry.U/zoom,0)
-	center.y -= player.model.landing_compression*.18
-	center.x = framed_x(center.x,zoom)
-	var yaw := deg_to_rad(camera_settings.camera_yaw_3d if inspection else 0.0)
-	var limit := roof_safe_pitch(follow_position,yaw,deg_to_rad(camera_settings.camera_pitch_3d))
-	if not camera_pitch_initialized or not camera_settings.camera_roof_adapt_3d:
-		camera_pitch = limit
-		camera_pitch_initialized = true
+	var ahead := camera_settings.look_ahead*lerpf(1.0,.55,camera_close_blend)
+	var normal_offset := camera_settings.offset_x+ahead
+	var screen_width := get_viewport().get_visible_rect().size.x
+	var retreat_offset := clampf(ahead,screen_width*.025,screen_width*.05)
+	var sprint_offset := maxf(normal_offset,screen_width*.16)
+	var horizontal := lerpf(lerpf(normal_offset,retreat_offset,retreat_framing),sprint_offset,sprint_framing)
+	var center: Vector3 = follow_position + Vector3(look_direction*horizontal/geometry.U/zoom,-camera_settings.offset_y/geometry.U/zoom,0)
+	var precise_framing := maxf(combat_framing,retreat_framing)
+	# Reserve the combat sightline even at a map edge (the Village starts
+	# very close to one). Ordinary exploration still uses the level bounds.
+	center.x = lerpf(framed_x(center.x,zoom),center.x,precise_framing)
+
+	camera_initialized = true
+	var view_basis := Basis(Vector3.RIGHT,-GAMEPLAY_CAMERA_PITCH)
+	if snap or camera_settings.follow_speed<=0:
+		camera_center = center
 	else:
-		var max_step := deg_to_rad(42.0 if limit<camera_pitch else 30.0)*dt
-		camera_pitch = move_toward(camera_pitch,limit,max_step)
-	var offset := Vector3(sin(yaw)*cos(camera_pitch),sin(camera_pitch),cos(yaw)*cos(camera_pitch))*camera_settings.camera_distance_3d
-	var previous_center := camera.position-camera_view_offset
-	var rendered_center := previous_center.lerp(center,1-exp(-camera_settings.follow_speed*dt)) if camera_settings.follow_speed>0 else center
-	rendered_center.x = framed_x(rendered_center.x,zoom)
-	camera_view_offset = offset
-	camera.position = rendered_center+offset
-	camera.look_at(rendered_center)
-	camera.size = get_viewport().get_visible_rect().size.y/geometry.U/maxf(.1,camera_settings.zoom)
+		var vertical_gap := center.y-camera_center.y
+		var deadband := 0.0 if following_ragdoll else .04
+		center.y -= clampf(vertical_gap,-deadband,deadband)
+		var weight := 1-exp(-camera_settings.follow_speed*dt)
+		camera_center = camera_center.lerp(center,weight)
+		# Follow the interpolated avatar directly in combat. A world-space spring
+		# would add a different horizontal lag when retreating at the same speed.
+		camera_center.x = lerpf(camera_center.x,center.x,precise_framing)
+		if precise_framing<=0.0: camera_center.x = framed_x(camera_center.x,zoom)
+	camera.position = camera_center+view_basis.z*camera_settings.camera_distance_3d
+	camera.basis = view_basis
+	camera.size = get_viewport().get_visible_rect().size.y/geometry.U/zoom
 	if is_instance_valid(bullet_time): camera.size *= 1.0 - bullet_time.camera_zoom * (1.0 - bullet_time.current_scale)
 	if is_instance_valid(combat) and not paused:
 		if not combat.gun.tuning.recoil_enabled:
@@ -326,8 +346,8 @@ func update_camera(dt: float) -> void:
 		camera_shake *= decay
 		camera_phase += dt
 		var effect := camera_kick+Vector2(sin(camera_phase*83)*.65,sin(camera_phase*127+1.2))*camera_shake
-		camera_effect_offset = Vector3(effect.x,-effect.y,0)/geometry.U
-		camera.position += camera_effect_offset
+		if effect.length_squared()>.0001:
+			camera.position += Vector3(effect.x,-effect.y,0)/geometry.U
 
 func build_map(layer: CanvasLayer) -> void:
 	map_button = Button.new()
@@ -346,7 +366,70 @@ func build_map(layer: CanvasLayer) -> void:
 	map_panel.offset_bottom = -32
 	map_panel.close_requested.connect(close_map)
 
+func _open_teleport_map() -> void:
+	if not is_instance_valid(teleport_map):
+		teleport_map = preload("res://scripts/core/level_map_3d.gd").new()
+		teleport_map.stage = self
+		teleport_map.teleport_mode = true
+		death_menu.add_child(teleport_map)
+		teleport_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		teleport_map.close_requested.connect(func():
+			teleport_map.hide()
+			death_menu.debug_box.show()
+			death_menu.debug_box.get_child(0).grab_focus()
+		)
+		teleport_map.point_selected.connect(_teleport_to_map_point)
+	death_menu.debug_box.hide()
+	teleport_map.zoom = 1.0
+	teleport_map.pan = Vector2.ZERO
+	teleport_map.dragging = false
+	teleport_map.refresh_controls()
+	teleport_map.show()
+
+func _teleport_to_map_point(point: Vector2) -> void:
+	var bounds: Rect2 = teleport_map.bounds
+	var target: Vector3 = geometry.point(point.clamp(bounds.position,bounds.end))
+	var top: float = geometry.point(bounds.position).y+1.0
+	var bottom: float = geometry.point(bounds.end).y
+	var space := get_world_3d().direct_space_state
+	var best_distance := INF
+	var best := Vector3.ZERO
+	var crouch := false
+	var low_height: float = maxf(player.radius*2.0,player.value("crouch_height"))
+	var step: float = player.radius
+	for column in range(ceili(bounds.size.x/geometry.U/step)+1):
+		var offset := column*step
+		if offset*offset>=best_distance: break
+		for direction in ([0] if column==0 else [-1,1]):
+			var x: float = target.x+offset*direction
+			if x<bounds.position.x/geometry.U or x>bounds.end.x/geometry.U: continue
+			var query := PhysicsRayQueryParameters3D.create(Vector3(x,top,0),Vector3(x,bottom,0),1)
+			while query.from.y>bottom:
+				var hit := space.intersect_ray(query)
+				if hit.is_empty(): break
+				var feet: Vector3 = hit.position+Vector3.UP*.025
+				query.from.y = hit.position.y-.01
+				if hit.normal.y<cos(player.floor_max_angle): continue
+				if "lethal_rect" in geometry and geometry.lethal_rect.has_point(Vector2(x*geometry.U,760-feet.y*geometry.U)): continue
+				var distance := target.distance_squared_to(feet)
+				if distance>=best_distance: continue
+				var stands: bool = player.clear_at(feet,player.height,1|4|8)
+				if not stands and (not player.tuning.crouch_enabled or not player.clear_at(feet,low_height,1|4|8)): continue
+				best = feet
+				crouch = not stands
+				best_distance = distance
+	if is_inf(best_distance):
+		teleport_map.help.text = "Нет свободного места на игровом пути"
+		return
+	props_3d.release_grab()
+	props_3d.kick_left = 0.0
+	player.relocate(best,crouch)
+	teleport_map.hide()
+	resume_game()
+	update_camera(1.0)
+
 func pause_game() -> void:
+	props_3d.cancel_grab_key()
 	paused = true
 	bullet_time.cancel()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -362,6 +445,7 @@ func resume_game() -> void:
 func open_map() -> void:
 	if not camera_settings.map_enabled or map_panel.visible or player.health<=0:
 		return
+	props_3d.cancel_grab_key()
 	map_was_paused = paused
 	paused = true
 	bullet_time.cancel()

@@ -1,5 +1,5 @@
 extends RefCounted
-## Collision-driven traversal. Artwork/animation can later follow stage/progress.
+## Collision-driven traversal. The player rig follows stage and progress.
 const SURFACES := 1 | 8
 const SKIN := 0.3
 var player: RefCounted

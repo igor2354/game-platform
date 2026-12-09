@@ -2,7 +2,7 @@ extends RefCounted
 
 const SAVE_PATH := "user://ubershrike_campaign_3d.json"
 const VERSION := 1
-const MAPS := ["village","prologue","prologue_v2","hub","terra"]
+const MAPS := ["village","hub"]
 
 static func read(path: String) -> Dictionary:
 	for candidate in [path,path+".bak"]:

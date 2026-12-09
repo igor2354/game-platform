@@ -77,6 +77,7 @@ var transition_phase := ""
 var transition_elapsed := 0.0
 var transition_door: CoreTransitionDoor
 var suppress_mouse_until_release := false
+var fire_input_down := false
 var camera_kick := Vector2.ZERO
 var camera_shake := 0.0
 var explosion_camera_shake := 0.0
@@ -119,7 +120,7 @@ func _ready() -> void:
 			enemy.target = player
 			if is_instance_valid(level.indoor_lighting): level.indoor_lighting.observers.append(enemy)
 	var camera_defaults := load("res://resources/core/camera.tres").duplicate() as CoreCameraSettings
-	if level.prologue_mode and (level.prologue_version == 2 or level.hub_mode):
+	if level.hub_mode:
 		camera_defaults.player_scale_enabled = true
 		camera_defaults.player_scale = 1.0
 	camera_defaults.apply_values(camera_defaults.as_dictionary())
@@ -135,11 +136,11 @@ func _ready() -> void:
 	if load_user_settings: camera_settings.load_saved(camera_settings_path)
 	if load_user_settings: zombie_settings.load_saved(zombie_settings_path)
 	if load_user_settings: ragdoll_settings.load_saved(ragdoll_settings_path)
-	if level.prologue_mode and (level.prologue_version == 2 or level.hub_mode):
+	if level.hub_mode:
 		# The new blockout starts at its approved reference size; do not write profiles.
 		camera_settings.player_scale_enabled = true
 		camera_settings.player_scale = 1.0
-	if level.prologue_mode:
+	if level.hub_mode:
 		player.fall_limit = level.campaign_bounds().end.y
 		level.forest.actor = player
 		level.forest.lethal_fall.connect(_on_player_fell)
@@ -158,7 +159,7 @@ func _ready() -> void:
 	noir_filter = CoreNoirFilter.new()
 	noir_filter.name = "NoirFilter"
 	add_child(noir_filter)
-	if not level.prologue_mode:
+	if not level.hub_mode:
 		scale_reference = CoreScaleReference.new()
 		scale_reference.player = player
 		add_child(scale_reference)
@@ -235,7 +236,7 @@ func _ready() -> void:
 		_camera_settings_changed()
 		player.reset_to(CoreScaleReference.ORIGIN)
 		_update_camera(true))
-	scale_reference_button.disabled = level.prologue_mode
+	scale_reference_button.disabled = level.hub_mode
 	visual_box.add_child(scale_reference_button)
 	visual_box.move_child(scale_reference_button,4)
 	player_scale_readout = Label.new()
@@ -502,20 +503,7 @@ func _blocks_shooting() -> bool:
 	return false
 
 func _setup_input() -> void:
-	var bindings := {"core_left":[KEY_A,KEY_LEFT],"core_right":[KEY_D,KEY_RIGHT],"core_up":[KEY_W,KEY_UP],"core_down":[KEY_S,KEY_DOWN],"core_jump":[KEY_SPACE],"core_crouch":[KEY_C],"core_walk":[KEY_CTRL],"core_sprint":[KEY_SHIFT],"core_dash":[KEY_ALT],"core_grab":[KEY_G],"core_interact":[KEY_E],"core_reload":[KEY_R],"core_reset":[KEY_F8],"core_pause":[KEY_ESCAPE],"core_map":[KEY_M],"core_debug":[KEY_F1],"core_respawn_enemies":[KEY_F7],"core_developer":[KEY_F2],"core_tuner":[KEY_F3],"core_weapon_tuner":[KEY_F4],"core_camera_tuner":[KEY_F5],"core_zombie_tuner":[KEY_F6],"core_fire_mode":[KEY_B],"core_grenade":[KEY_T],"core_zombie_test":[KEY_F9],"core_concept_zombie_test":[KEY_F10],"core_fullscreen":[KEY_F11]}
-	for action in bindings:
-		if not InputMap.has_action(action): InputMap.add_action(action)
-		InputMap.action_erase_events(action)
-		for key in bindings[action]:
-			var event := InputEventKey.new()
-			event.physical_keycode = key
-			InputMap.action_add_event(action,event)
-	for action in {"core_fire":MOUSE_BUTTON_LEFT,"core_aim":MOUSE_BUTTON_RIGHT}:
-		if not InputMap.has_action(action): InputMap.add_action(action)
-		InputMap.action_erase_events(action)
-		var event := InputEventMouseButton.new()
-		event.button_index = MOUSE_BUTTON_LEFT if action == "core_fire" else MOUSE_BUTTON_RIGHT
-		InputMap.action_add_event(action,event)
+	preload("res://scripts/ui/control_bindings.gd").access(get_tree(),load_user_settings)
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -632,6 +620,11 @@ func _label(parent: Node,point: Vector2,text: String,size: int) -> Label:
 	return label
 
 func _unhandled_input(event: InputEvent) -> void:
+	var fire_pressed := false
+	if event.is_action("core_fire"):
+		var down := event.is_pressed() or Input.is_action_pressed("core_fire")
+		fire_pressed = down and not fire_input_down and event.is_action_pressed("core_fire")
+		fire_input_down = down
 	if transition_active:
 		get_viewport().set_input_as_handled()
 		return
@@ -654,18 +647,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action("core_fire") and player.grenades.preparing():
-		if not get_tree().paused and not _blocks_shooting(): player.grenades.input_trigger(event.is_pressed())
+		if not get_tree().paused and not _blocks_shooting():
+			var pressed := event.is_pressed() or Input.is_action_pressed("core_fire")
+			if pressed!=player.grenades.trigger_held: player.grenades.input_trigger(pressed)
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("core_grab") and not event.is_echo() and not get_tree().paused: player.queued_grab_press = true
-	if event.is_action_pressed("core_reload") and not event.is_echo(): player.weapon.request_reload()
 	if event.is_action_pressed("core_concept_zombie_test") and not event.is_echo():
 		_teleport_player(CoreMovementLevel.CONCEPT_ZOMBIE_TEST_SPAWN)
 	if event.is_action_pressed("core_zombie_test") and not event.is_echo():
 		_teleport_zombie()
 	if event.is_action_pressed("core_respawn_enemies") and not event.is_echo():
 		_respawn_enemies()
-	if event.is_action_pressed("core_fire") and not get_tree().paused and not _blocks_shooting():
+	if fire_pressed and not get_tree().paused and not _blocks_shooting():
 		if player.weapon.shovel_selected():
 			player.weapon.shovel.queue_cycle()
 			get_viewport().set_input_as_handled()
@@ -684,6 +678,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		developer_mode.toggle_debug()
 
 func _input(event: InputEvent) -> void:
+	if event.is_action_released("core_fire") and not Input.is_action_pressed("core_fire"):
+		fire_input_down = false
 	if transition_active: return
 	if pause_menu and pause_menu.screen.visible:
 		if pause_menu.settings.visible: return
@@ -914,7 +910,7 @@ func _respawn_enemies() -> void:
 	player.allow_exit_overlapping_enemies()
 
 func _on_player_fell() -> void:
-	if level.prologue_mode:
+	if level.hub_mode:
 		player.health = 0
 		player.weapon.cancel_reload()
 		player.stop_pushing()
@@ -928,7 +924,7 @@ func _on_player_fell() -> void:
 	_recover()
 
 func _recover() -> void:
-	if level.prologue_mode: player.set_physics_process(true)
+	if level.hub_mode: player.set_physics_process(true)
 	if is_instance_valid(level.indoor_lighting): level.indoor_lighting.lamp.reset_lamp()
 	for grenade in get_tree().get_nodes_in_group("core_grenades"):
 		grenade.set_physics_process(false)
@@ -967,7 +963,7 @@ func camera_target(look_direction := NAN) -> Vector2:
 		target.y = camera_vertical_center
 	if camera_settings.limit_to_level:
 		var half_width := get_viewport_rect().size.x*.5/camera_settings.zoom
-		var left := level.campaign_bounds().position.x if level.prologue_mode else CoreMovementLevel.LEFT_BOUND
+		var left := level.campaign_bounds().position.x if level.hub_mode else CoreMovementLevel.LEFT_BOUND
 		var minimum := minf(half_width,(level.right_bound()-left)*.5)
 		target.x = clampf(target.x,left+minimum,level.right_bound()-minimum)
 	return target
@@ -990,14 +986,14 @@ func _advance_camera_height(snap: bool) -> void:
 
 func _sync_campaign_camera_bounds() -> void:
 	# Native limits also constrain the rendered/smoothed view during a resize.
-	var bounded := level.prologue_mode and camera_settings.limit_to_level and camera_settings.camera_enabled
+	var bounded := level.hub_mode and camera_settings.limit_to_level and camera_settings.camera_enabled
 	var left := ceili(level.campaign_bounds().position.x) if bounded else -10000000
 	var right := floori(level.right_bound()) if bounded else 10000000
 	if camera.limit_left != left: camera.limit_left = left
 	if camera.limit_right != right: camera.limit_right = right
 
 func _constrain_campaign_camera_shake() -> void:
-	if not level.prologue_mode or not camera_settings.limit_to_level or not camera_settings.camera_enabled or is_zero_approx(camera.offset.x): return
+	if not level.hub_mode or not camera_settings.limit_to_level or not camera_settings.camera_enabled or is_zero_approx(camera.offset.x): return
 	camera.force_update_scroll()
 	var center := camera.get_screen_center_position()
 	var half_width := get_viewport_rect().size.x*.5/camera_settings.zoom
@@ -1079,7 +1075,7 @@ func _process(delta: float) -> void:
 	hud.text = ("ПОГИБ · F8 — ВОЗРОДИТЬСЯ" if player.health <= 0 else "КОР ГЕЙМПЛЕЯ · HP %.0f/%.0f" % [player.health,player.maximum_health()])+(" · БЕССМЕРТИЕ" if player.invulnerable else "")+(" · ПАУЗА" if get_tree().paused else "")
 	var dash_status := "граната в руке" if player.grenades.busy() else "готов" if player.dash_available() else ("в подкате" if player.slide_left > 0 else "на лестнице" if player.climbing else "%.2f с" % player.dash_cooldown if player.dash_cooldown > 0 else "после приземления")
 	var sprint_status := "восст. %.1f с" % player.sprint_recovery_left() if player.sprint_exhausted else "%.1f / %.1f с" % [player.sprint_seconds_left(),player.tuning.sprint_duration]
-	var origin := Vector2(12000,CoreMovementLevel.FLOOR) if level.prologue_mode else Vector2(0,CoreMovementLevel.FLOOR)
+	var origin := Vector2(12000,CoreMovementLevel.FLOOR) if level.hub_mode else Vector2(0,CoreMovementLevel.FLOOR)
 	var position := player.global_position-origin
 	telemetry.text = "Состояние: %s · Размер: %.2f× · Скорость: %s · Возвраты: %d" % [names[player.mode],player.character_scale(),CoreWorldUnits.speed(player.velocity.length()),respawns]
 	telemetry.text += "\nVx: %s · Vy: %s" % [CoreWorldUnits.speed(player.velocity.x),CoreWorldUnits.speed(player.velocity.y)]

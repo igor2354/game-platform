@@ -31,14 +31,18 @@ func prepare(rig: Skeleton3D, original: MeshInstance3D) -> bool:
 	if cached_meshes.is_empty(): _load_sections()
 	if cached_meshes.is_empty(): _partition()
 	if cached_meshes.is_empty(): return false
+	var animated_bounds := source.get_aabb().grow(.9)
+	source.custom_aabb = animated_bounds
 	for group in GROUPS:
 		if not cached_meshes.has(group): continue
 		var section := MeshInstance3D.new()
 		section.name = "DamageSection_" + group
 		section.mesh = cached_meshes[group]
 		section.skin = source.skin
-		section.skeleton = source.skeleton
+		section.transform = source.transform
+		section.custom_aabb = animated_bounds
 		source.get_parent().add_child(section)
+		section.skeleton = section.get_path_to(skeleton)
 		section.hide()
 		sections[group] = section
 	return true

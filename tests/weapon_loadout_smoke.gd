@@ -50,21 +50,23 @@ func run():
    game.paused=false
   menu.return_to_menu()
   for i in 8: await process_frame
- for level in ["prologue","prologue_v2","terra","hub"]:
+ for level in ["hub","village"]:
   menu.selected_weapon="stg44"
   menu.selected_level=level
   menu.launch(true)
   for i in 8: await process_frame
   var game=menu.game
-  var inventory: Node
-  for child in game.get_children():
-   if child.get_script()==preload("res://scripts/core/weapon_loadout.gd"): inventory=child
-  check(inventory!=null,"campaign inventory "+level)
-  if inventory:
-   inventory.switch_slot(2)
-   check(game.player.weapon.equipped_weapon_id=="m1911","campaign secondary "+level)
-   inventory.switch_slot(1)
-   check(game.player.weapon.equipped_weapon_id=="stg44","campaign primary "+level)
+  var inventory: Node=game.combat.loadout
+  game.pause_game()
+  game.death_menu.debug_button.pressed.emit()
+  game.death_menu.debug_box.get_child(1).pressed.emit()
+  game.death_menu.weapons_box.get_child(0).item_selected.emit(1)
+  check(game.combat.gun.weapon_id=="mp40","campaign debug selection "+level)
+  game.resume_game()
+  inventory.switch_slot(2)
+  check(game.combat.gun.weapon_id=="m1911","campaign secondary "+level)
+  inventory.switch_slot(1)
+  check(game.combat.gun.weapon_id=="mp40","campaign primary "+level)
   menu.return_to_menu()
   for i in 8: await process_frame
  print("WEAPON_LOADOUT failures=",failures)

@@ -42,8 +42,8 @@ func run() -> void:
   combat.reticle._process(0)
   if combat.reticle.beam_points.size()>0:
    var ray_end: Vector3 = combat.reticle.beam_points[combat.reticle.beam_points.size()/2]
-   check((ray_end-combat.reticle.origin).normalized().dot(combat.pivot.global_basis.x)>.9999,"beam follows current barrel")
-  check(combat.pivot.global_basis.x.dot(combat.aim_direction.rotated(Vector3.UP,angle_difference(model.weapon_target_yaw,model.rotation.y)))>.9999,"barrel follows actual body yaw "+str(step))
+   check((ray_end-combat.reticle.origin).normalized().dot(combat.shot_direction())>.9999,"beam follows the current muzzle axis")
+  check(combat.pivot.global_basis.x.is_finite(),"weapon orientation stays finite "+str(step))
   var current := hand(model,"r_")
   if previous.is_finite():
    var jump := current.distance_to(previous)

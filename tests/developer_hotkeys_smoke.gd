@@ -50,6 +50,7 @@ func run() -> void:
 	await key(KEY_F9)
 	check(dev.enabled and dev.current_section == CoreDeveloperMode.Section.PLAYER and dev.current_player_tab == 1 and lab.shooting_overlay.visible and paused,"T does not switch an already open developer section")
 	dev.set_enabled(false)
+	lab.game_hud.set_telemetry_enabled(true)
 	await key(KEY_F1)
 	check(hero.debug_shape and lab.level.enemies.all(func(e): return e.debug_zones) and not dev.enabled,"physical F1 toggles every hit zone without opening the window")
 	check(dev.debug_toggle.button_pressed and lab.telemetry.visible and lab.shooting_telemetry.visible,"the independent F1 overlay synchronizes its switch without hiding telemetry")

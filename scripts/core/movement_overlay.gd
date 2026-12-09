@@ -246,7 +246,7 @@ func _ready() -> void:
 			if param[6] != group: continue
 			if settings is CoreShootingSettings and group == "Отдача":
 				match param[0]:
-					"aim_mouse_sensitivity": _add_section(box,"Курсор и автокомпенсация","0× компенсации — только вручную. Пауза после мыши исключает борьбу с игроком.\nНепрерывный режим отключает угловые пределы, но сохраняет силу каждого выстрела.")
+					"aim_mouse_sensitivity": _add_section(box,"Курсор и автокомпенсация","Чувствительность мыши доступна в настройках управления.\n0× компенсации — только вручную.")
 					"recoil_angle": _add_section(box,"Стрельба от бедра","Подброс — толчок; увод накапливается в очереди.")
 					"ads_recoil_angle": _add_section(box,"Стрельба в прицеле","Возврат: больше /с — быстрее; 0°/с — удерживать увод.")
 					"recoil_back": _add_section(box,"Откат оружия и камера","Откат — назад вдоль ствола. Боковой увод: − влево, + вправо по экрану.")
@@ -257,6 +257,7 @@ func _ready() -> void:
 					"barrel_leak_hits": _add_section(box,"Топливо и огонь","Пули пробивают бак. Выстрел в лужу поджигает связанный след.")
 					"barrel_tip_duration": _add_section(box,"G · укладка и перекатывание","Повторное G отпускает бочку; физика остаётся активной.")
 					"barrel_impact_min_speed": _add_section(box,"Столкновения","Медленный контакт безопасен. Скорость определяет урон и сбивание.")
+			if param[0] == "aim_mouse_sensitivity": continue
 			if settings is CoreRagdollSettings and group == "Гранаты":
 				match param[0]:
 					"grenade_starting_count": _add_section(box,"Подготовка и бросок · T","T достаёт гранату и запускает запал. ЛКМ — бросок при отпускании; удержание усиливает бросок.

@@ -35,6 +35,7 @@ const SWITCHES := [
 	["jump_enabled", "Прыжок включён", "Прыжок", "Запрещает новые прыжки; гравитация и уже начатый полёт сохраняются."],
 	["dash_enabled", "Дэш включён", "Дэш", "Запрещает новые дэши и завершает текущий с безопасным восстановлением коллизий."],
 	["ladder_enabled", "Лестницы включены", "Лестница", "Отключает захват лестниц; герой отпускает уже захваченную лестницу."],
+	["ladder_sprint_enabled", "Ускорение на лестнице", "Лестница", "Shift ускоряет лазание и расходует общий запас выносливости в 3D."],
 	["slopes_enabled", "Влияние склонов на скорость", "Склоны", "Отключает замедление вверх и ускорение вниз. Форма поверхности и настройки дэша сохраняются."],
 	["crouch_enabled", "Приседание включено", "Приседание", "Отключает приседание; под низким потолком герой встанет только при достаточном месте."],
 	["sprint_enabled", "Спринт включён", "Спринт", "Отключает спринт и расход его запаса. Обычное движение сохраняется."],
@@ -43,7 +44,9 @@ const SWITCHES := [
 	["backward_enabled", "Замедление движения задом", "Движение задом", "Выключено: движение задом имеет полный темп выбранного способа передвижения."],
 	["acceleration_enabled", "Плавность разгона включена", "Разгон", "Выключено: прежний линейный разгон, без сглаживания. Значения ускорения и торможения сохраняются."],
 	["health_enabled", "Получать урон", "Здоровье", "Выключено: входящий урон не уменьшает HP. Ручное изменение HP, лечение и отдельное бессмертие остаются доступны."],
-	["push_enabled", "Захват и перемещение включены", "Толкание", "G — взять/отпустить предмет; A/D — толкать и тянуть. Выключение освобождает руки; гравитация и импульсы пуль сохраняются."]
+	["fall_damage_enabled", "Урон от падения", "Здоровье", "В 3D приземление после быстрого падения отнимает HP."],
+	["push_enabled", "Захват и перемещение включены", "Толкание", "G — взять/отпустить предмет; A/D — толкать и тянуть. Выключение освобождает руки; гравитация и импульсы пуль сохраняются."],
+	["kick_3d_enabled", "Пинок 3D включён", "Толкание", "Быстрое двойное G отталкивает противника или предмет."]
 ]
 @export var parkour_hold_move_enabled := true
 @export var parkour_enabled := true
@@ -137,6 +140,7 @@ const SWITCHES := [
 @export var jump_enabled := true
 @export var dash_enabled := true
 @export var ladder_enabled := true
+@export var ladder_sprint_enabled := true
 @export var slopes_enabled := true
 @export var crouch_enabled := true
 @export var sprint_enabled := true
@@ -145,6 +149,7 @@ const SWITCHES := [
 @export var backward_enabled := true
 @export var acceleration_enabled := true
 @export var health_enabled := true
+@export var fall_damage_enabled := true
 @export var push_enabled := true
 
 # key, label, minimum, maximum, step, unit, group
@@ -248,6 +253,7 @@ const PARAMS := [
 	["dash_duration","Длительность дэша",.06,.60,.01,"с","Дэш"],
 	["dash_cooldown","Восстановление от старта",.10,2.0,.01,"с","Дэш"],
 	["climb_speed","Скорость подъёма и спуска",114.0,1282.5,0.01,"px/с","Лестница"],
+	["ladder_sprint_multiplier","Скорость с Shift",1.0,2.0,.05,"×","Лестница"],
 	["ladder_snap_speed","Скорость притягивания",171.0,1425.0,0.01,"px/с","Лестница"],
 	["ladder_regrab_delay","Задержка повторного захвата",.05,.80,.01,"с","Лестница"],
 	["uphill_multiplier","Скорость на крутом подъёме",.20,1.0,.01,"×","Склоны"],
@@ -291,10 +297,16 @@ const PARAMS := [
 	["crouch_backward_multiplier","Скорость в приседе задом",.1,1.0,.05,"×","Движение задом"],
 	["acceleration_smoothing","Плавность разгона",0.0,1.0,.01,"с","Разгон"],
 	["max_health","Максимальное здоровье героя",1.0,1000.0,1.0,"HP","Здоровье"],
+	["fall_damage_safe_speed","Безопасная скорость падения",0.0,25.0,.1,"м/с","Здоровье"],
+	["fall_damage_per_speed","Дополнительный урон на каждый м/с",0.0,100.0,.5,"HP","Здоровье"],
+	["fall_damage_cap","Максимальный урон за падение",0.0,1000.0,1.0,"HP","Здоровье"],
 	["push_speed","Скорость толкания и тяги",57.0,684.0,0.01,"px/с","Толкание"],
 	["push_force","Максимальное усилие",0.0,40000.0,500.0,"Н","Толкание"],
 	["push_response","Сила выхода на скорость",10.0,500.0,10.0,"×","Толкание"],
 	["push_activation_delay","Задержка усилия после захвата",0.0,.5,.01,"с","Толкание"],
+	["kick_3d_double_tap","Интервал двойного G",.12,.4,.01,"с","Толкание"],
+	["kick_3d_reach","Дальность пинка",.6,1.3,.01,"м","Толкание"],
+	["kick_3d_push_speed","Скорость от пинка",.5,6.0,.1,"м/с","Толкание"],
 	["push_contact_distance","Свободный ход захвата",0.0,12.0,.5,"px","Толкание"],
 	["push_animation_rate","Темп шагов с предметом",.25,2.5,.05,"×","Толкание"],
 	["push_hand_height","Высота захвата руками",57.0,153.9,0.01,"px","Толкание"],
@@ -318,6 +330,9 @@ const PARAMS := [
 @export var sprint_auto_vault_time := .32
 @export_category("Здоровье")
 @export var max_health := 100.0
+@export var fall_damage_safe_speed := 8.0
+@export var fall_damage_per_speed := 12.0
+@export var fall_damage_cap := 100.0
 @export_category("Бег")
 @export var run_speed := 912.0
 @export var acceleration := 6840.0
@@ -362,6 +377,7 @@ const PARAMS := [
 @export var dash_slope_full_angle := 35.0
 @export_category("Лестница")
 @export var climb_speed := 513.0
+@export var ladder_sprint_multiplier := 1.5
 @export var ladder_snap_speed := 513.0
 @export var ladder_regrab_delay := .22
 @export_category("Склоны")
@@ -395,6 +411,10 @@ const PARAMS := [
 @export var push_force := 16000.0
 @export var push_response := 250.0
 @export var push_activation_delay := .08
+@export var kick_3d_enabled := true
+@export var kick_3d_double_tap := .24
+@export var kick_3d_reach := .95
+@export var kick_3d_push_speed := 2.8
 @export var push_contact_distance := 4.0
 @export var push_animation_rate := 1.0
 @export var push_hand_height := 114.0

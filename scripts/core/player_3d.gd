@@ -33,6 +33,7 @@ var dash_left := 0.0
 var dash_lock := 0.0
 var air_dash_used := false
 var dash_direction := 1.0
+var dash_pose_facing := 1.0
 var slide_left := 0.0
 var slide_lock := 0.0
 var slide_speed := 0.0
@@ -41,6 +42,7 @@ var ladder := Rect2()
 var climbing := false
 var crouching := false
 var crouch_held := false
+var slide_held := false
 var dash_held := false
 var sprinting := false
 var walking := false
@@ -80,7 +82,7 @@ func _ready() -> void:
 func value(key: String) -> float:
 	return float(tuning.get(key))/U
 
-func clear_at(feet: Vector3, h := 1.75) -> bool:
+func clear_at(feet: Vector3, h := 1.75, mask := 1) -> bool:
 	var test := CapsuleShape3D.new()
 	test.radius = radius-.005
 	test.height = h
@@ -88,7 +90,23 @@ func clear_at(feet: Vector3, h := 1.75) -> bool:
 	query.shape = test
 	query.transform.origin = feet + Vector3.UP*(h*.5+.005)
 	query.exclude = [get_rid()]
+	query.collision_mask = mask
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
+
+func relocate(feet: Vector3, short: bool) -> void:
+	stairs_3d.clear(self)
+	traversal.clear()
+	parkour.cancel(false)
+	contacts.reset()
+	climbing = false
+	dash_left = 0
+	slide_left = 0
+	get_up_left = 0
+	ground_speed = 0
+	ground_acceleration = 0
+	velocity = Vector3.ZERO
+	global_position = feet
+	posture(short)
 
 func posture(short: bool) -> void:
 	var target := value("slide_height") if slide_left > 0 else value("crouch_height") if short else height
@@ -218,6 +236,19 @@ func _physics_process(dt: float) -> void:
 	contacts.refresh()
 	var axis := Input.get_axis("core_left","core_right")
 	var vertical := Input.get_axis("core_down","core_up")
+	var props = get_parent().get("props_3d")
+	if is_instance_valid(props) and props.kick_left>0.0:
+		props.tick_kick(dt)
+		if props.kick_left>0.0:
+			velocity = Vector3.DOWN*.5
+			ground_speed = 0.0
+			ground_acceleration = 0.0
+			advance_motion()
+			mode = "kick"
+			visual_mode = mode
+			visual_phase = 1.0-props.kick_left/props.KICK_SECONDS
+			weapon_visual_facing = props.kick_facing
+			return
 	if get_parent().get("props_3d") and get_parent().props_3d.tick_grab(self,dt,axis): return
 	if stairs_3d.tick(self,dt,axis,vertical): return
 	var held := Input.is_action_pressed("core_jump")
@@ -236,7 +267,7 @@ func _physics_process(dt: float) -> void:
 	parkour.cooldown = maxf(0,parkour.cooldown-dt)
 	if parkour.active:
 		parkour.tick(dt,held,Input.is_action_just_pressed("core_crouch"),true)
-		mode = parkour.stage
+		mode = parkour.stage if parkour.active else ("idle" if is_on_floor() else "jump")
 	elif not traversal.is_empty():
 		var destination := traversal[0]
 		velocity = (destination-position).limit_length(traversal_speed*dt)/dt
@@ -252,13 +283,14 @@ func _physics_process(dt: float) -> void:
 	elif climbing:
 		climb(axis,vertical,dt)
 	else:
-		if vertical != 0 and not (grenades and grenades.busy()) and tuning.ladder_enabled and ladder_lock <= 0:
+		if vertical != 0 and tuning.ladder_enabled and ladder_lock <= 0:
 			for rect in geometry.ladder_rects:
 				var top: Vector3 = geometry.point(rect.position)
 				var bottom: Vector3 = geometry.point(rect.end)
 				var center: float = rect.get_center().x/U
 				if absf(position.x-center) <= (.65+radius if vertical < 0 and absf(position.y-top.y)<.08 else 28/U) and position.y >= bottom.y-.06 and position.y <= top.y+.06:
 					if (vertical>0 and position.y < top.y-.04) or (vertical<0 and position.y>bottom.y+.04):
+						if grenades and grenades.busy() and not grenades.stow_for_ladder(): break
 						ladder = rect
 						climbing = true
 						velocity = Vector3.ZERO
@@ -283,15 +315,19 @@ func _physics_process(dt: float) -> void:
 	if mode != "run": backpedal = false
 	var stride := (46.96630859375 if mode == "walk" or (mode=="run" and ((weapon_aiming and not vertical_aim) or backpedal)) else 190.0 if mode == "run" else 85.0 if mode == "sprint" else 64.0)*2.85/U
 	stride *= model.scale.x
-	phase = fposmod(phase + absf(velocity.x)*dt/stride*(-1.0 if backwards else 1.0),1)
+	var travel := position-physics_previous
+	var distance := Vector2(travel.x,travel.y).length() if grounded and is_on_floor() and absf(get_floor_normal().x)>.02 else absf(velocity.x)*dt
+	phase = fposmod(phase + distance/stride*(-1.0 if backwards else 1.0),1)
+	if parkour.active: mode = parkour.stage
 	if climbing: phase = fposmod((position.y*U-760+ladder.position.y+6)/preload("res://scripts/core/player_3d_model.gd").CLIMB_CYCLE,1)
 	visual_mode = "walk" if mode=="run" and ((weapon_aiming and not vertical_aim) or backpedal) else mode
 	visual_phase = phase
 	if mode == "crouch" and absf(velocity.x)>.05: visual_mode = "crouch_walk"
 	if mode == "jump":
-		var frame := clampi(floori((1-velocity.y/value("jump_speed"))*4),0,3) if velocity.y>0 else 4+clampi(floori(-velocity.y/value("jump_speed")*3),0,2)
-		visual_phase = frame/8.0
-	if mode == "dash": visual_phase = clampf(1-dash_left/tuning.dash_duration,0,.999)
+		visual_phase = 1.0 if is_on_floor() else clampf(.5-.5*velocity.y/maxf(.01,value("jump_speed")),0.0,1.0)
+	if mode == "dash":
+		visual_mode = "dash_back" if dash_direction * dash_pose_facing < 0 else "dash"
+		visual_phase = clampf(1-dash_left/tuning.dash_duration,0,1)
 	if mode == "slide": visual_phase = clampf(1-slide_left/tuning.slide_duration,0,.999)
 	if parkour.active: visual_phase = parkour.progress
 
@@ -303,7 +339,15 @@ func _process(dt: float) -> void:
 	var shown_phase := visual_phase
 	if climbing and ladder != Rect2(): shown_phase = fposmod(((position.y+render_offset.y)*U-760+ladder.position.y+6)/preload("res://scripts/core/player_3d_model.gd").CLIMB_CYCLE,1)
 	# Mount/grips are solved by combat earlier in this render frame.
-	model.animate(visual_mode,shown_phase,weapon_visual_facing if is_finite(weapon_visual_facing) else facing,dt)
+	var visual_face := weapon_visual_facing if is_finite(weapon_visual_facing) else facing
+	match visual_mode:
+		"dash", "dash_back": visual_face = dash_pose_facing
+		"slide": visual_face = dash_direction
+		"kick": visual_face = get_parent().props_3d.kick_facing
+		"stairs", "stairs_idle": visual_face = stairs_3d.visual_face
+		"ledge_hang", "mantle", "vault":
+			if parkour.active: visual_face = parkour.direction
+	model.animate(visual_mode,shown_phase,visual_face,dt)
 
 # Physics runs at 60 Hz while the screen may draw 100-120 frames: without this
 # the hero steps forward and back against the smoothly following camera and
@@ -323,7 +367,16 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	walking = tuning.walk_enabled and Input.is_action_pressed("core_walk") and not crouching
 	sprinting = tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and axis != 0 and not walking and not crouching and not exhausted and not weapon_busy
 	var short := tuning.crouch_enabled and Input.is_action_pressed("core_crouch")
-	if not (grenades and grenades.busy()) and short and not crouch_held and sprinting and grounded and tuning.slide_enabled and slide_lock<=0 and absf(ground_speed)>=value("slide_min_speed"):
+	var assigned_slide := preload("res://scripts/ui/control_bindings.gd").has_binding("core_slide")
+	var slide_down := assigned_slide and Input.is_action_pressed("core_slide")
+	var slide_pressed := slide_down and not slide_held if assigned_slide else short and not crouch_held
+	slide_held = slide_down
+	var can_slide: bool = slide_pressed and sprinting and grounded and tuning.slide_enabled and slide_lock<=0 and dash_left<=0 and not (grenades and grenades.busy())
+	if can_slide:
+		var slope := tuning.slope_multiplier(rad_to_deg(get_floor_angle()),tangent().y*axis>0)
+		var reachable := value("sprint_speed") * slope * weapon_movement_multiplier
+		can_slide = absf(ground_speed) >= minf(value("slide_min_speed"),reachable*.88)
+	if can_slide:
 		contacts.slide_hits.clear()
 		slide_left = tuning.slide_duration
 		slide_lock = tuning.slide_cooldown
@@ -338,6 +391,8 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 		dash_left = tuning.dash_duration
 		dash_lock = tuning.dash_cooldown
 		dash_direction = facing
+		dash_pose_facing = shown_face
+		if not model.pose_initialized or sprinting: dash_pose_facing = dash_direction
 		air_dash_used = true
 		buffer = 0
 	dash_held = Input.is_action_pressed("core_dash")
@@ -361,7 +416,8 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 			air_speed = value("sprint_speed") if sprinting else value("slow_walk_speed") if walking else value("run_speed")
 			if tuning.backward_enabled and not sprinting and is_finite(weapon_look_facing) and axis*weapon_look_facing<0:
 				air_speed *= tuning.crouch_backward_multiplier if crouching else tuning.slow_walk_backward_multiplier if walking else tuning.run_backward_multiplier
-		var speed := air_speed*weapon_movement_multiplier*(tuning.crouch_speed_multiplier if crouching else 1.0)
+		var carry_multiplier := 1.0 if sprinting and grenades and grenades.preparing() else weapon_movement_multiplier
+		var speed := air_speed*carry_multiplier*(tuning.crouch_speed_multiplier if crouching else 1.0)
 		if not tuning.run_enabled and not walking and not sprinting and not crouching: axis = 0
 		if grounded:
 			var along := tangent()
@@ -396,7 +452,14 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	var snap := floor_snap_length
 	if grounded and (mode in ["dash","slide"]): floor_snap_length = maxf(snap,velocity.length()*dt+.002)
 	var from := position
+	var downward_speed := maxf(0.0,-velocity.y)
 	advance_motion()
+	if not grounded and is_on_floor() and tuning.fall_damage_enabled:
+		var excess := downward_speed*get_floor_normal().y-tuning.fall_damage_safe_speed
+		take_damage(minf(tuning.fall_damage_cap,maxf(0.0,excess)*tuning.fall_damage_per_speed))
+		if health<=0.0:
+			floor_snap_length = snap
+			return
 	if mode=="dash":
 		contacts.dash_crossing(from)
 		if is_on_wall(): dash_left = 0
@@ -421,10 +484,14 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	if grounded: apply_floor_snap()
 	floor_snap_length = snap
 	if mode == "slide" and is_on_wall(): slide_left = 0
-	if sprinting and grounded and mode not in ["dash","slide"] and absf(velocity.x)>.05:
+	if grounded and mode not in ["dash","slide"]:
+		update_stamina(sprinting and absf(velocity.x)>.05,dt)
+
+func update_stamina(consuming: bool,dt: float) -> void:
+	if consuming:
 		reserve = maxf(0,reserve-dt/tuning.sprint_duration)
 		if reserve<=.00001: exhausted = true
-	elif grounded and mode not in ["dash","slide"]:
+	else:
 		reserve = minf(1,reserve+dt/tuning.sprint_recovery_time)
 		if reserve>=.99999: exhausted = false
 
@@ -432,20 +499,25 @@ func climb(axis: float,vertical: float,dt: float) -> void:
 	var top: Vector3 = geometry.point(ladder.position)
 	var bottom: Vector3 = geometry.point(ladder.end)
 	if buffer>0:
-		climbing = false
-		ladder_lock = tuning.ladder_regrab_delay
+		leave_ladder()
 		velocity = Vector3(axis*value("run_speed"),value("jump_speed")*.85,0)
 		buffer = 0
 		advance_motion()
 		return
 	var center := ladder.get_center().x/U
-	velocity = Vector3(clampf((center-position.x)/dt,-value("ladder_snap_speed"),value("ladder_snap_speed")),vertical*value("climb_speed"),0)
+	if axis!=0.0 and vertical==0.0 and try_ladder_side_step(signf(axis)):
+		return
+	sprinting = tuning.ladder_sprint_enabled and tuning.sprint_enabled and not exhausted and reserve>0.0 and vertical!=0.0 and Input.is_action_pressed("core_sprint")
+	var multiplier := tuning.ladder_sprint_multiplier if sprinting else 1.0
+	var climb_speed := value("climb_speed")*multiplier
+	var previous_y := position.y
+	velocity = Vector3(clampf((center-position.x)/dt,-value("ladder_snap_speed"),value("ladder_snap_speed")),vertical*climb_speed,0)
 	advance_motion()
+	update_stamina(sprinting and absf(position.y-previous_y)>.001,dt)
 	mode = "climb"
 	if vertical>0 and position.y >= top.y:
 		position.y = top.y+.005
-		climbing = false
-		ladder_lock = tuning.ladder_regrab_delay
+		leave_ladder()
 		var preferred := signf(axis) if axis!=0 else facing
 		for direction in [preferred,-preferred]:
 			for offset in range(8,401,8):
@@ -455,10 +527,34 @@ func climb(axis: float,vertical: float,dt: float) -> void:
 					traversal_speed = value("ladder_snap_speed")
 					break
 			if not traversal.is_empty(): break
-	elif vertical<0 and position.y<=bottom.y+.01:
-		climbing = false
-		ladder_lock = tuning.ladder_regrab_delay
+	elif vertical<0 and (position.y<=bottom.y+.035 or (is_on_floor() and position.y<=bottom.y+.22 and absf(previous_y-position.y)<.005)):
+		leave_ladder()
 		velocity = Vector3.ZERO
+
+func leave_ladder() -> void:
+	climbing = false
+	sprinting = false
+	ladder_lock = tuning.ladder_regrab_delay
+
+func try_ladder_side_step(direction: float) -> bool:
+	if is_on_floor():
+		leave_ladder()
+		return true
+	for distance in [.32,.48,.64,.80]:
+		var probe: Vector3 = position+Vector3.RIGHT*direction*distance
+		var floor_hit := ray(probe+Vector3.UP*.13,probe-Vector3.UP*.22)
+		if floor_hit.is_empty() or floor_hit.normal.y<.85: continue
+		var landing: Vector3 = floor_hit.position+Vector3.UP*.025
+		if not clear_at(landing) or not supported(landing): continue
+		var raised := global_transform
+		raised.origin.y = maxf(raised.origin.y,landing.y)
+		if test_move(raised,Vector3(landing.x-position.x,0,0)): continue
+		leave_ladder()
+		traversal = PackedVector3Array([landing])
+		traversal_speed = value("ladder_snap_speed")
+		velocity = Vector3.ZERO
+		return true
+	return false
 
 func supported(feet: Vector3) -> bool:
 	for offset in [-radius+.02,radius-.02]:

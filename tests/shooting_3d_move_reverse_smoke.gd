@@ -9,6 +9,8 @@ func run() -> void:
  scene.player.position = Vector3(-5,.01,0)
  scene.combat.gun.tuning.magazine_enabled = false
  scene.combat.gun.tuning.sound_enabled = false
+ scene.camera_settings.limit_to_level = false
+ scene.camera_settings.look_ahead = 140.0
  var mouse := InputEventMouseButton.new()
  mouse.button_index = MOUSE_BUTTON_LEFT
  mouse.pressed = true
@@ -23,6 +25,13 @@ func run() -> void:
   if i>30:
    min_speed = minf(min_speed,scene.player.velocity.x)
    if scene.player.velocity.x<-.01 or scene.player.position.distance_to(previous)>.3: failures += 1
+  if i in [60,155]:
+   var expected_side := 1.0 if i==60 else -1.0
+   var anchor_x: float = scene.player.position.x+scene.player.render_offset.x
+   var center_offset: float = scene.camera_center.x-anchor_x-scene.camera_settings.offset_x/scene.geometry.U/scene.camera_framing_zoom()
+   var framing_ok: bool = center_offset*expected_side>.15 and scene.look_direction*expected_side>.85 and scene.combat.gun.shots_fired>0
+   print("CAMERA_SHOOT_MOVE side=",expected_side," offset=",center_offset," pass=",framing_ok)
+   if not framing_ok: failures += 1
   previous = scene.player.position
  Input.action_release("core_right")
  mouse.pressed = false

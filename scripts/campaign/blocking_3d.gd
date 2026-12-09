@@ -12,6 +12,16 @@ func get_hud_gadgets() -> Variant:
 func campaign_controls_locked() -> bool:
  return is_instance_valid(story) and story.has_method("blocks_controls") and story.blocks_controls()
 
+func update_camera(dt: float) -> void:
+ if is_instance_valid(story) and story.get("departing")==true: return
+ super.update_camera(dt)
+
+func _input(event: InputEvent) -> void:
+ if is_instance_valid(story) and story.get("departing")==true:
+  get_viewport().set_input_as_handled()
+  return
+ super._input(event)
+
 func _physics_process(_dt):
  if paused or player.health<=0: return
  var p=Vector2(player.position.x*geometry.U,760-player.position.y*geometry.U)

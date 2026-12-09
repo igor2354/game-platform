@@ -36,7 +36,7 @@ func _build() -> void:
 	_number(box, "Понижение тона оружия", manager.audio_pitch_weight, 0, 1, .01, func(v): manager.audio_pitch_weight = v)
 	_number(box, "Доля замедления игрока", manager.player_time_weight, 0, 1, .01, func(v): manager.player_time_weight = v)
 	_number(box, "Доля замедления зомби", manager.enemy_time_weight, 0, 1, .01, func(v): manager.enemy_time_weight = v)
-	for kind in CoreBulletTime3D.KINDS:
+	for kind in ["manual"] + CoreBulletTime3D.KINDS.filter(func(id): return id != "manual"):
 		var section := VBoxContainer.new()
 		box.add_child(section)
 		var heading := Label.new()
@@ -63,7 +63,10 @@ func _build() -> void:
 
 func _process(_dt: float) -> void:
 	if not is_visible_in_tree(): return
-	readout.text = "V удерживать · %s · %.2f× · осталось %.2f с · ресурс %.1f/%.1f\nСрабатываний: %d · последнее: %s · отклонено: %s" % [manager.active_kind if manager.active_kind != "" else "обычное время", manager.current_scale, manager.active_left, manager.resource, manager.resource_max, manager.activations, manager.last_event, manager.last_rejection]
+	var shortcut: String = preload("res://scripts/ui/control_bindings.gd").caption("core_bullet_time")
+	var wait := manager.manual_wait_seconds()
+	var availability := "Недоступно" if is_inf(wait) else "Готово" if wait <= 0.0 else "До активации %d с" % ceili(wait)
+	readout.text = "%s · одиночное нажатие · %s\n%s · %.2f× · осталось %.2f с · ресурс %.1f/%.1f\nСрабатываний: %d · последнее: %s · отклонено: %s" % [shortcut, availability, manager.active_kind if manager.active_kind != "" else "обычное время", manager.current_scale, manager.active_left, manager.resource, manager.resource_max, manager.activations, manager.last_event, manager.last_rejection]
 
 func _bool(parent: Control, title: String, value: bool, change: Callable) -> void:
 	var button := CheckButton.new()

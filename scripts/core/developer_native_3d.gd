@@ -97,7 +97,10 @@ func _ready() -> void:
  dialog.canceled.connect(_close_settings_dialog)
  layer.add_child(dialog)
  var button := Button.new()
- button.text = "Разработчик · F2"
+ var controls = preload("res://scripts/ui/control_bindings.gd")
+ var refresh_caption := func(): button.text = "Разработчик · %s" % controls.caption("core_developer")
+ controls.access(get_tree()).changed.connect(refresh_caption)
+ refresh_caption.call()
  button.position = Vector2(24,24)
  button.pressed.connect(developer_mode.toggle)
  layer.add_child(button)
@@ -148,9 +151,7 @@ func developer_prepare() -> void:
  player.dash_held = Input.is_action_pressed("core_dash")
 func developer_refill() -> void:
  var gun = stage.combat.gun
- gun.cancel_reload()
- gun.magazine = int(gun.tuning.magazine_capacity)
- gun.reserve = int(gun.tuning.starting_reserve)
+ gun.refill_ammunition()
  if player.grenades: player.grenades.refill()
 func developer_pause() -> void:
  stage.paused = not stage.paused
@@ -160,8 +161,8 @@ func developer_debug(zones: bool,telemetry: bool) -> void:
  stage.combat.readout.visible = telemetry
 func _recover() -> void:
  developer_prepare()
- stage.combat.reset_test_world()
  player.reset()
+ stage.combat.reset_test_world()
  stage.camera_kick = Vector2.ZERO
  stage.camera_shake = 0
 func _respawn_enemies() -> void:
@@ -185,27 +186,26 @@ func _settings_changed() -> void:
  stage.combat.gun.apply_tuning()
  if is_instance_valid(fog_of_war): fog_of_war.apply_settings()
 
-func handle_key(event: InputEventKey) -> bool:
- if not event.pressed or event.echo: return false
+func handle_key(event: InputEvent) -> bool:
+ if not event.is_pressed() or event.is_echo(): return false
  var focus := get_viewport().gui_get_focus_owner()
  if focus is LineEdit or focus is TextEdit:
-  if event.physical_keycode == KEY_ESCAPE:
+  if event.is_action_pressed("core_pause"):
    for overlay in _ui_overlays(): overlay._finish_editing("")
    developer_mode.finish_health_edit()
   return true
  if settings_dialog_open: return true
- match event.physical_keycode:
-  KEY_F2: developer_mode.toggle()
-  KEY_F3: developer_mode.toggle_overlay(0)
-  KEY_F4: developer_mode.toggle_overlay(1)
-  KEY_F5: developer_mode.toggle_overlay(2)
-  KEY_F6: developer_mode.toggle_overlay(3)
-  KEY_F10: developer_mode.toggle_overlay(4)
-  KEY_F1: developer_mode.toggle_debug()
-  KEY_F7: _respawn_enemies()
-  KEY_F8: _recover()
-  KEY_F9: _teleport_zombie()
-  _: return false
+ if event.is_action_pressed("core_developer"): developer_mode.toggle()
+ elif event.is_action_pressed("core_tuner"): developer_mode.toggle_overlay(0)
+ elif event.is_action_pressed("core_weapon_tuner"): developer_mode.toggle_overlay(1)
+ elif event.is_action_pressed("core_camera_tuner"): developer_mode.toggle_overlay(2)
+ elif event.is_action_pressed("core_zombie_tuner"): developer_mode.toggle_overlay(3)
+ elif event.is_action_pressed("core_concept_zombie_test"): developer_mode.toggle_overlay(4)
+ elif event.is_action_pressed("core_debug"): developer_mode.toggle_debug()
+ elif event.is_action_pressed("core_respawn_enemies"): _respawn_enemies()
+ elif event.is_action_pressed("core_reset"): _recover()
+ elif event.is_action_pressed("core_zombie_test"): _teleport_zombie()
+ else: return false
  return true
 func _input(event: InputEvent) -> void:
  if event is InputEventMouseButton and event.pressed and developer_mode.blocks_mouse_input(event.position): developer_prepare()
@@ -214,7 +214,7 @@ func blocks_mouse() -> bool:
  var focus := get_viewport().gui_get_focus_owner()
  return (is_instance_valid(stage.game_hud) and stage.game_hud.blocks_mouse_input(get_viewport().get_mouse_position())) or settings_dialog_open or suppress_mouse_until_release or focus is LineEdit or focus is TextEdit or developer_mode.blocks_mouse_input(get_viewport().get_mouse_position())
 func _process(_dt: float) -> void:
- if suppress_mouse_until_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): suppress_mouse_until_release = false
+ if suppress_mouse_until_release and not Input.is_action_pressed("core_fire") and not Input.is_action_pressed("core_aim"): suppress_mouse_until_release = false
 
 func _resources() -> Dictionary:
  return {"movement":player.tuning,"shooting":stage.combat.gun.tuning,"camera":stage.camera_settings,"zombie":stage.combat.zombie_settings,"ragdoll":stage.ragdoll_settings}

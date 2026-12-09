@@ -18,19 +18,24 @@ func limit_yaw(value: float) -> float:
  for i in 2:
   if i!=moving: value = yaws[i]+clampf(angle_difference(yaws[i],value),-1.05,1.05)
  return value
-func solve(m: Node3D,mode: String,dt: float) -> void:
+func solve(m: Node3D,mode: String,dt: float,slope_gait := false) -> void:
  var desired := false
+ var sloped: bool = m.slope_pose_grade.length_squared()>m.SLOPE_EPSILON*m.SLOPE_EPSILON
  var settings: CoreShootingSettings
  if not m.weapon_pose.is_empty(): settings = m.weapon_pose.combat.gun.tuning
  if not m.weapon_pose.is_empty():
   var c: Node3D = m.weapon_pose.combat
   desired = c.gun.tuning.procedural_feet_3d_enabled and (mode=="idle" or absf(c.aim_direction.y)>.65) and mode in ["idle","walk","crouch","crouch_walk"]
+ if sloped and mode in ["idle","crouch"]: desired = true
  # A running backpedal shows the walk cycle, but planted steps cannot keep up
  # with running speed (same limit as the running turn in the model).
  var parent_running: bool = m.get_parent() is CharacterBody3D and absf(m.get_parent().velocity.x) >= m.RUN_TURN_SPEED
  if parent_running: desired = false
  # Running turn: also unarmed; the weapon switch still disables it when armed.
  if run_turn: desired = settings == null or settings.procedural_feet_3d_enabled
+ if slope_gait:
+  desired = false
+  weight = 0.0
  weight = move_toward(weight,1.0 if desired else 0.0,dt*(8 if run_turn or parent_running else 7) if dt>0 else 1.0)
  if weight<=0:
   anchors.clear()
@@ -53,7 +58,8 @@ func solve(m: Node3D,mode: String,dt: float) -> void:
  for i in 2:
   var prefix: String = "r_" if i==0 else "l_"
   var hip: Vector3 = m.rig.to_global(m._joint(prefix+"thigh"))
-  var offset := Vector3(-.12 if i==0 else .12,0,-.13 if i==0 else .13)
+  var stagger := .19 if sloped else .13
+  var offset := Vector3(-.12 if i==0 else .12,0,-stagger if i==0 else stagger)
   var goal: Vector3 = m.global_position+m.global_basis.orthonormalized()*offset
   goal.y = m.get_parent().global_position.y
   if "velocity" in m.get_parent(): goal.x += clampf(m.get_parent().velocity.x*.20,-.42,.42)
@@ -65,6 +71,7 @@ func solve(m: Node3D,mode: String,dt: float) -> void:
    # A running foot may be high in the air: a turn starts under it, on the floor.
    var foot: Vector3 = m.rig.to_global(m._joint(prefix+"foot"))-Vector3.UP*(.06443*m.rig.global_basis.get_scale().x)
    if run_turn: foot.y = goal.y
+   if sloped: foot.y = m.slope_y(foot)
    anchors.append(foot)
    yaws.append(m.rotation.y)
    normals.append(goal_normals[i])

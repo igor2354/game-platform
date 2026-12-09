@@ -32,7 +32,7 @@ func add_pair(a: Vector2,b: Vector2,back_label: String,out_label: String) -> voi
 
 func add_door(at: Vector2,title: String,cross: Callable,locked_reason := Callable()) -> void:
 	entries.append({"position":stage.geometry.point(at),"label":title,"cross":cross,"locked_reason":locked_reason})
-	stage.geometry.map_landmarks.append({"id":"door_%d" % entries.size(),"label":title,"position":at})
+	stage.geometry.map_landmarks.append({"id":"door_%d" % entries.size(),"label":title,"position":at,"category":"interact"})
 
 func nearest() -> Dictionary:
 	var player = stage.player

@@ -29,6 +29,13 @@ static func make_stream(kind: String) -> AudioStreamWAV:
 			"reload_bolt":
 				sound = random*.35*exp(-65*time)
 				if time > .05: sound += (random*.4+sin((time-.05)*TAU*950)*.2)*exp(-70*(time-.05))
+			"inspect_grip":
+				sound = random*.20*exp(-34*time)*sin(PI*minf(1.0,time/.075))
+			"inspect_lift":
+				sound = (random*.20+sin(time*TAU*1100)*.20+sin(time*TAU*420)*.15)*exp(-75*time)
+				if time>.019: sound += sin((time-.019)*TAU*760)*.12*exp(-90*(time-.019))
+			"inspect_seat":
+				sound = (random*.31+sin(time*TAU*330)*.32+sin(time*TAU*980)*.12)*exp(-82*time)
 			"dry": sound = random*.2*exp(-150*time)+sin(time*TAU*1600)*.2*exp(-180*time)
 			"hit":
 				sound = random*.32*exp(-90*time)+sin(time*TAU*185)*.5*exp(-32*time)+sin(time*TAU*750)*.15*exp(-80*time)

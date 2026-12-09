@@ -67,13 +67,18 @@ func equip(id: String,preserve_projectiles := false) -> void:
   for bullet in projectiles: bullet.finished = true
   projectiles.clear()
  firing = false
- trigger_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ trigger_held = Input.is_action_pressed("core_fire")
  trigger_needs_release = false
  queued_single_press = false
  last_fire_mode = tuning.fire_mode
 
+func refill_ammunition() -> void:
+ cancel_reload()
+ magazine = tuning.magazine_capacity
+ reserve = tuning.starting_reserve
+
 func begin_reload() -> bool:
- if not tuning.weapon_enabled or (is_instance_valid(shooter) and (shooter.health<=0 or shooter.climbing or shooter.parkour.active or shooter.dash_left>0 or shooter.slide_left>0)) or get_tree().paused: return false
+ if not tuning.weapon_enabled or (is_instance_valid(shooter) and (shooter.health<=0 or shooter.climbing or shooter.parkour.active or shooter.dash_left>0 or shooter.slide_left>0 or shooter.mode=="kick")) or get_tree().paused: return false
  if not tuning.magazine_enabled or reload_left>0 or reserve<=0 or magazine>=tuning.magazine_capacity: return false
  queued_single_press = false
  firing = false

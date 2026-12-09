@@ -16,7 +16,7 @@ func run() -> void:
  scene.camera_settings.limit_to_level = false
  scene.player.position.x = 30
  scene.update_camera(.016)
- var expected: float = 30+(scene.camera_settings.offset_x+scene.look_direction*scene.camera_settings.look_ahead)/scene.geometry.U/scene.camera_settings.zoom
+ var expected: float = 30+scene.look_direction*(scene.camera_settings.offset_x+scene.camera_settings.look_ahead)/scene.geometry.U/scene.camera_settings.zoom
  if absf(scene.camera.position.x-expected)>.001: failures += 1
  scene.camera_settings.limit_to_level = true
  scene.camera_settings.follow_speed = 8

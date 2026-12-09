@@ -17,8 +17,13 @@ var trajectory := PackedVector2Array()
 var trajectory_hit := false
 var trigger_held := false
 var needs_release := false
+var throw_prompt := ""
 func _ready() -> void:
 	z_index = 6
+	preload("res://scripts/ui/control_bindings.gd").access(get_tree()).changed.connect(_refresh_throw_prompt)
+	_refresh_throw_prompt()
+func _refresh_throw_prompt() -> void:
+	throw_prompt = "%s — бросок" % preload("res://scripts/ui/control_bindings.gd").caption("core_fire")
 func preparing() -> bool:
 	return is_instance_valid(held_grenade) and not held_grenade.detonated
 func busy() -> bool: return preparing() or throw_progress > 0
@@ -224,7 +229,7 @@ func _draw() -> void:
 	if not preparing(): return
 	var point := to_local(launch_origin())
 	var color := Color("ff7d62") if held_grenade.fuse_started and held_grenade.fuse_left <= 1 else Color("f0c96a")
-	var status := "%.1f с · %d%%" % [maxf(0,held_grenade.fuse_left),roundi(power()*100)] if held_grenade.fuse_started else "ЛКМ — бросок"
+	var status := "%.1f с · %d%%" % [maxf(0,held_grenade.fuse_left),roundi(power()*100)] if held_grenade.fuse_started else throw_prompt
 	draw_string(ThemeDB.fallback_font,point+Vector2(-28,-27),status,HORIZONTAL_ALIGNMENT_LEFT,-1,12,color)
 	if trajectory.size() < 2: return
 	for index in range(1,trajectory.size()):

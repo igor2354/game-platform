@@ -28,6 +28,7 @@ func _ready() -> void:
 	mass = 10.0 if barrel else 8.0
 	collision_layer = 8
 	collision_mask = 1|2|4|8|16
+	if not barrel: set_collision_mask_value(3,false)
 	axis_lock_linear_z = kind != Kind.DEBRIS
 	axis_lock_angular_x = kind != Kind.DEBRIS
 	axis_lock_angular_y = kind != Kind.DEBRIS
@@ -100,10 +101,17 @@ func _physics_process(dt: float) -> void:
 
 func set_handled(value: bool) -> void:
 	handled = value
-	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	# Manual carrying and tipping already sweep for obstacles. Treat each pose as
+	# stationary so resuming rigid physics doesn't inherit a synthetic velocity.
+	freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
 	freeze = handled or was_paused
 	if not freeze:
 		sleeping = false
+
+func world_interactable() -> bool:
+	return kind!=Kind.DEBRIS and not is_net_load and not is_hanging_load
 
 func take_projectile_hit(damage: float, point: Vector3, direction: Vector3) -> void:
 	if damage <= 0 or finish_pending:
@@ -159,7 +167,7 @@ func detonate() -> void:
 func _on_contact(body: Node) -> void:
 	if stage.paused or impact_cooldown>0:
 		return
-	var profile = stage.ragdoll_settings
+	var profile: CoreRagdollSettings = stage.ragdoll_settings
 	var speed := impact_speed*100.97598
 	if not body is CharacterBody3D or not "health" in body or body.health<=0:
 		return
@@ -171,10 +179,11 @@ func _on_contact(body: Node) -> void:
 		strike_actor.call_deferred(body,damage,speed>=profile.hanging_knockdown_speed,profile.hanging_knockdown_duration)
 	elif kind != Kind.CRATE and kind != Kind.DEBRIS and profile.barrels_enabled and profile.barrel_impact_enabled and speed>=profile.barrel_impact_min_speed:
 		impact_cooldown = profile.barrel_impact_cooldown
-		strike_actor.call_deferred(body,minf(profile.barrel_impact_max_damage,speed*profile.barrel_impact_damage_scale),speed>=profile.barrel_knockdown_speed,profile.barrel_knockdown_duration)
+		var damage := speed*profile.barrel_impact_damage_scale
+		strike_actor.call_deferred(body,damage,speed>=profile.barrel_knockdown_speed,profile.barrel_knockdown_duration)
 
 func strike_actor(body: CharacterBody3D, damage: float, knockdown: bool, duration: float) -> void:
-	if not is_instance_valid(body) or body.health<=0:
+	if not is_inside_tree() or is_queued_for_deletion() or not is_instance_valid(body) or not body.is_inside_tree() or body.health<=0:
 		return
 	var direction := (body.global_position-global_position).normalized()
 	if body == stage.player:

@@ -45,6 +45,23 @@ func run() -> void:
 	props.toggle_grab()
 	check(not is_instance_valid(props.grabbed),"second G releases prop")
 	test_crate.queue_free()
+	# Real body_entered contact above both thresholds, as in the rolling-barrel report.
+	var player = stage.player
+	player.relocate(Vector3(-5,.02,0),false)
+	var impact_barrel = props.spawn_prop(2,Vector3(-5.84,.28,0),Vector3(.54,.54,.54))
+	impact_barrel.rotation.x = PI*.5
+	impact_barrel.laid_down = true
+	impact_barrel.linear_velocity = Vector3.RIGHT*5.0
+	impact_barrel.angular_velocity = Vector3.FORWARD*(5.0/.27)
+	var before_impact: float = player.health
+	for step in 30:
+		await physics_frame
+		if player.health<before_impact: break
+	check(player.health<before_impact and player.health>0,"rolling fuel barrel damages the player on physical contact")
+	check(player.has_node("BlastRecovery"),"rolling fuel barrel above the speed threshold knocks the player down")
+	impact_barrel.queue_free()
+	player.reset()
+	await frames(3)
 	var tank = props.spawn_prop(2,Vector3(-8,.28,0),Vector3(.54,.54,.54))
 	profile.fuel_projectile_detonation_enabled = false
 	tank.take_projectile_hit(1,tank.global_position,Vector3.RIGHT)

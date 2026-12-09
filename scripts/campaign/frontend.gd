@@ -11,7 +11,7 @@ const CHECKPOINTS := preload("res://scripts/campaign/checkpoints_3d.gd")
 var test_settings_directory := "" # Set before launch by profile-import tests only.
 var selected_weapon := "stg44"
 var selected_mode := "campaign"
-var selected_level := "prologue"
+var selected_level := "village"
 var page := "main"
 var stage: Control
 var layer: CanvasLayer
@@ -33,6 +33,7 @@ class Plate extends Button:
 var display_options: RefCounted
 
 func _ready() -> void:
+	preload("res://scripts/ui/control_bindings.gd").access(get_tree(),load_user_settings)
 	display_options = preload("res://scripts/ui/display_options.gd").access(get_tree(),load_user_settings)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	menu_font = SystemFont.new()
@@ -151,7 +152,7 @@ func show_page(next: String) -> void:
 
 func _main_menu() -> void:
 	_picture(MAIN,Rect2(Vector2.ZERO,BASE),null,TextureRect.STRETCH_SCALE)
-	var definitions := [["campaign",Rect2(1148,147,389,79),func(): show_page("levels")],["polygon",Rect2(1152,250,381,77),func(): begin_selection(false)],["settings",Rect2(1152,350,381,76),func(): display_panel.open()],["quit",Rect2(1159,448,374,74),func(): get_tree().quit()]]
+	var definitions := [["campaign",Rect2(1148,147,389,79),func(): select_level("village")],["polygon",Rect2(1152,250,381,77),func(): begin_selection(false)],["settings",Rect2(1152,350,381,76),func(): display_panel.open()],["quit",Rect2(1159,448,374,74),func(): get_tree().quit()]]
 	for definition in definitions:
 		var button := _button(definition[0],"",definition[1],definition[2])
 		button.tooltip_text = {"campaign":"Компания","polygon":"Полигон","settings":"Настройки игры","quit":"Выход"}[definition[0]]
@@ -159,6 +160,7 @@ func _main_menu() -> void:
 		button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new())
 		button.add_theme_stylebox_override("hover",_style(true,.10))
 		button.add_theme_stylebox_override("pressed",_style(true,.18))
+	_button("hub","Хаб",Rect2(1159,635,374,58),func(): select_level("hub"))
 	if not CHECKPOINTS.read(checkpoint_path).is_empty():
 		_button("continue_campaign","Продолжить кампанию",Rect2(1159,555,374,58),continue_campaign)
 
@@ -168,15 +170,9 @@ func _title(text: String,width: float) -> void:
 	_label("✠  "+text,Rect2(53,32,width-30,65),43)
 
 func _levels() -> void:
-	_title("Выберите уровень",710)
-	_label("КОМПАНИЯ",Rect2(1260,48,300,40),25)
-	for index in 4:
-		var id: String = ["prologue","prologue_v2","hub","terra"][index]
-		var card := _button(id,"",Rect2(250,175+index*150,1100,135),func(): select_level(id),selected_level == id)
-		_label(["Пролог","Пролог ver2","Хаб","Полигон-Терра"][index],Rect2(35,24,1000,58),40,card)
-		_label(["Первоначальный уровень","Новый лесной маршрут · окружение по блокингу","Безопасное убежище · блокинг","Разрушаемый грунт · без текстур"][index],Rect2(38,100,1000,40),25,card,Color("bdb29e"))
+	_button("village","Деревня",Rect2(250,175,1100,135),func(): select_level("village"))
+	_button("hub","Хаб",Rect2(250,335,1100,135),func(): select_level("hub"))
 	_button("back","‹  Назад",Rect2(40,820,220,58),func(): show_page("main"))
-	_button("village","MVP · Деревня",Rect2(875,800,475,58),func(): select_level("village"))
 
 func select_level(id: String) -> void:
 	if id not in CHECKPOINTS.MAPS: return
@@ -190,10 +186,9 @@ func select_level(id: String) -> void:
 
 func _mode_caption() -> String:
 	if selected_mode == "polygon": return "ПОЛИГОН"
-	if selected_level == "terra": return "ПОЛИГОН-ТЕРРА"
 	if selected_level == "hub": return "ХАБ"
 	if selected_level == "village": return "ДЕРЕВНЯ"
-	return "ПРОЛОГ VER2" if selected_level == "prologue_v2" else "ПРОЛОГ · I"
+	return "ДЕРЕВНЯ"
 
 func select_weapon(id: String) -> void:
 	selected_weapon = CATALOG.WEAPONS[CATALOG.index_for(id)].id
@@ -332,9 +327,9 @@ func restart_current_level() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(display_panel) and display_panel.visible: return
 	if is_instance_valid(game): return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and page != "main":
+	if event.is_pressed() and not event.is_echo():
+		if event.is_action_pressed("core_pause") and page != "main":
 			show_page("levels" if page == "weapons" and selected_mode == "campaign" else "main")
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_F11:
+		elif event.is_action_pressed("core_fullscreen"):
 			display_options.toggle_fullscreen()

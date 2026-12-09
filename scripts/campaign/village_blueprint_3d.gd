@@ -56,7 +56,7 @@ const OBJECTS := [
 	{"panel":"05A","kind":"ladder","id":"L09d","x_H":17.4,"top_H":0,"bottom_H":2},
 	{"panel":"05A","kind":"interact","id":"O02","position_H":[19,-0.6],"label":"Запуск обороны после подготовки"},
 	{"panel":"05A","kind":"story","id":"Q01","position_H":[15,-2.5],"label":"Рация"},
-	{"panel":"05A","kind":"story","id":"Q02","position_H":[28,-0.7],"label":"Деталь для лёгкого грузовика"},
+	{"panel":"05A","kind":"story","id":"Q02","position_H":[27.6,-0.7],"label":"Исправная деталь двигателя в машине конвоя"},
 	{"panel":"05A","kind":"loot","id":"A05","position_H":[3,-0.6],"label":"Боезапас до волн"},
 	{"panel":"05A","kind":"med","id":"M02","position_H":[32,-0.7],"label":"Аптечка за укрытием"},
 	{"panel":"05A","kind":"barrel","id":"Б02","position_H":[35,-0.2],"label":"Необязательная бочка на правом подходе"},
@@ -110,5 +110,5 @@ const OBJECTS := [
 	{"panel":"06","kind":"threat","id":"E06","position_H":[15,1.8],"facing":-1,"sight_length_H":3},
 	{"panel":"06","kind":"threat","id":"E07","position_H":[27,1.4],"facing":-1,"sight_length_H":4},
 	{"panel":"06","kind":"vehicle","id":"V03","x_H":34,"y_H":0,"width_H":4.7,"height_H":1.35,"type":"light_military_truck"},
-	{"panel":"06","kind":"interact","id":"O03","position_H":[35,-1.95],"label":"Деталь Q02 + рация Q01 → эвакуация"}
+	{"panel":"06","kind":"interact","id":"O03","position_H":[35,-1.95],"label":"Грузовик для эвакуации"}
 ]

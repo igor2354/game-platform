@@ -215,8 +215,8 @@ func _process(dt: float) -> void:
 	siege += 1
 	wave_delay = 7.0
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if menu.visible and event.is_action_pressed("ui_cancel"):
+func _unhandled_input(event: InputEvent) -> void:
+	if menu.visible and event.is_action_pressed("core_pause"):
 		get_viewport().set_input_as_handled()
 		_close()
 

@@ -52,7 +52,7 @@ func run() -> void:
 	hero = lab.player
 	gun = hero.weapon
 	await frames(8)
-	check(gun.magazine_ammo == 71 and gun.reserve_ammo == 213 and lab.ammo_label.visible and lab.ammo_label.text.contains("71/71"),"ordinary startup has a finite PPSh drum, finite reserve and visible ammo HUD")
+	check(gun.magazine_ammo == 71 and gun.reserve_ammo == 213 and not lab.game_hud.blocks.ammo.visible,"ordinary startup has finite PPSh ammunition and a hidden ammo readout")
 	check(InputMap.action_get_events("core_reload")[0].physical_keycode == KEY_R and InputMap.action_get_events("core_reset")[0].physical_keycode == KEY_F8,"R reloads and F8 replaces the old reset key")
 	await setup(3,2)
 	Input.action_press("core_fire")

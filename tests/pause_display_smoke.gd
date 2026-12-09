@@ -40,47 +40,45 @@ func run() -> void:
 	check(options.load_saved() == OK and options.resolution == Vector2i(1280,720),"display settings persist and reload for next startup")
 	await escape()
 	check(not app.display_panel.visible and app.page == "main","Escape closes main settings without leaving menu")
-	for mode in ["polygon","prologue","prologue_v2"]:
-		app.selected_level = mode
-		app.launch(mode != "polygon",mode == "polygon")
-		await frames(8)
-		var lab: CoreMovementLab = app.game
-		var hero := lab.player
-		check(not paused and not lab.pause_menu.screen.visible,"map starts with pause menu available but closed: "+mode)
-		var scale := hero.character_scale()
-		var height := hero.collision_height()
-		await escape()
-		check(paused and lab.pause_menu.screen.visible and not lab.aim_cursor.active,"Escape opens pause and releases mouse: "+mode)
-		var position := hero.position
-		var time := hero.weapon.sway_clock
-		await frames(6)
-		check(hero.position == position and hero.weapon.sway_clock == time,"physics and weapon timers freeze: "+mode)
-		lab.pause_menu.settings_button.pressed.emit()
-		check(lab.pause_menu.settings.visible and paused,"settings opens while keeping pause: "+mode)
-		lab.pause_menu.settings.resolution_selector.select(1)
-		lab.pause_menu.settings.fullscreen_toggle.button_pressed = true
-		lab.pause_menu.settings.apply_button.pressed.emit()
-		await frames(4)
-		check(paused and options.resolution == Vector2i(1280,720),"Apply keeps pause and selection: "+mode)
-		check(lab.stable_pixels.buffer.size.x <= 1281 and lab.stable_pixels.buffer.size.y <= 721,"world rendering respects resolution budget: "+mode)
-		check(hero.character_scale() == scale and hero.collision_height() == height,"display change preserves physical character size: "+mode)
-		await escape()
-		check(paused and lab.pause_menu.screen.visible and not lab.pause_menu.settings.visible,"Escape from settings returns to pause: "+mode)
-		await escape()
-		check(not paused and not lab.pause_menu.screen.visible,"second Escape resumes: "+mode)
-		lab._set_pause(true)
-		lab.pause_menu.restart_requested.emit()
-		await frames(4)
-		check(not paused and app.game != lab and app.game is CoreMovementLab,"restart reloads level and resumes: "+mode)
-		lab = app.game
-		lab.camera_settings.world_pixel_enabled = true
-		lab._camera_settings_changed()
-		await frames(3)
-		check(lab.stable_pixels.world_grid and lab.stable_pixels.buffer.size.x <= 1281 and lab.stable_pixels.buffer.size.y <= 721,"resolution cap also applies to world-anchored pixels: "+mode)
-		lab._set_pause(true)
-		lab.pause_menu.menu_requested.emit()
-		await frames(4)
-		check(not paused and app.game == null and app.page == "main","return to main clears pause safely: "+mode)
+	app.launch(false,true)
+	await frames(8)
+	var lab: CoreMovementLab = app.game
+	var hero := lab.player
+	check(not paused and not lab.pause_menu.screen.visible,"map starts with pause menu available but closed")
+	var scale := hero.character_scale()
+	var height := hero.collision_height()
+	await escape()
+	check(paused and lab.pause_menu.screen.visible and not lab.aim_cursor.active,"Escape opens pause and releases mouse")
+	var position := hero.position
+	var time := hero.weapon.sway_clock
+	await frames(6)
+	check(hero.position == position and hero.weapon.sway_clock == time,"physics and weapon timers freeze")
+	lab.pause_menu.settings_button.pressed.emit()
+	check(lab.pause_menu.settings.visible and paused,"settings opens while keeping pause")
+	lab.pause_menu.settings.resolution_selector.select(1)
+	lab.pause_menu.settings.fullscreen_toggle.button_pressed = true
+	lab.pause_menu.settings.apply_button.pressed.emit()
+	await frames(4)
+	check(paused and options.resolution == Vector2i(1280,720),"Apply keeps pause and selection")
+	check(lab.stable_pixels.buffer.size.x <= 1281 and lab.stable_pixels.buffer.size.y <= 721,"world rendering respects resolution budget")
+	check(hero.character_scale() == scale and hero.collision_height() == height,"display change preserves physical character size")
+	await escape()
+	check(paused and lab.pause_menu.screen.visible and not lab.pause_menu.settings.visible,"Escape from settings returns to pause")
+	await escape()
+	check(not paused and not lab.pause_menu.screen.visible,"second Escape resumes")
+	lab._set_pause(true)
+	lab.pause_menu.restart_requested.emit()
+	await frames(4)
+	check(not paused and app.game != lab and app.game is CoreMovementLab,"restart reloads level and resumes")
+	lab = app.game
+	lab.camera_settings.world_pixel_enabled = true
+	lab._camera_settings_changed()
+	await frames(3)
+	check(lab.stable_pixels.world_grid and lab.stable_pixels.buffer.size.x <= 1281 and lab.stable_pixels.buffer.size.y <= 721,"resolution cap also applies to world-anchored pixels")
+	lab._set_pause(true)
+	lab.pause_menu.menu_requested.emit()
+	await frames(4)
+	check(not paused and app.game == null and app.page == "main","return to main clears pause safely")
 	app.queue_free()
 	await frames(2)
 	# Direct main.tscn has no frontend parent but still owns the same pause/settings.

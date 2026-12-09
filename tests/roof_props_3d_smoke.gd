@@ -32,7 +32,7 @@ func capture(name: String) -> void:
 	if not "--capture" in OS.get_cmdline_user_args():
 		return
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(MEDIA.path("docs/core/blocking_depth_2026-11-29/"+name+".png"))
+	root.get_texture().get_image().save_png(MEDIA.path("docs/core/fixed_side_2026-11-30/"+name+".png"))
 
 func fire_at(stage: Node3D, point: Vector3) -> void:
 	var aim: Vector2 = stage.camera.unproject_position(point)
@@ -56,48 +56,45 @@ func under_roof(stage: Node3D, feet: Vector3, name: String) -> void:
 	stage.player.position = feet+Vector3.UP*.02
 	stage.player.velocity = Vector3.ZERO
 	stage.camera_settings.camera_pitch_3d = 25
-	stage.camera_settings.follow_speed = 0
-	stage.camera_settings.camera_roof_adapt_3d = false
+	stage.camera_settings.camera_yaw_3d = 29
+	stage.update_camera(1.0)
 	await frames(8)
-	var head: Vector3 = stage.player.position + Vector3.UP*(stage.player.capsule.height+.12)
-	var ray := PhysicsRayQueryParameters3D.create(head,head+stage.camera.global_basis.z*24,1)
-	check(not stage.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),name+" reproduces roof obstruction at requested pitch")
-	await capture(name+"_before")
-	stage.camera_settings.camera_roof_adapt_3d = true
-	await frames(1)
-	check(stage.camera_pitch>deg_to_rad(22),name+" entering adaptation does not snap")
+	var side_view := Basis(Vector3.RIGHT,-deg_to_rad(1.65))
+	check(stage.camera.basis.is_equal_approx(side_view),name+" uses the fixed reference angle under cover")
+	var far_size: float = stage.camera.size
+	key(KEY_TAB)
+	await frames(3)
+	check(stage.camera.size<far_size and stage.camera.size>far_size/stage.camera_settings.camera_close_zoom_3d,name+" Tab starts a smooth zoom")
 	await frames(60)
-	ray.to = head+stage.camera.global_basis.z*24
-	check(stage.camera_pitch < deg_to_rad(24.9) and stage.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),name+" camera clears the roof")
-	var pitch: float = stage.camera_pitch
-	await capture(name+"_after")
+	check(absf(stage.camera.size*stage.camera_settings.camera_close_zoom_3d-far_size)<.01 and stage.camera.basis.is_equal_approx(side_view),name+" Tab magnifies without angling the view")
+	await capture(name+"_close")
 	key(KEY_TAB)
 	await frames(60)
-	ray.to = head+stage.camera.global_basis.z*24
-	check(stage.inspection and stage.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),name+" Tab also clears roof")
-	stage.player.position.x = stage.geometry.point(Vector2(5700,760)).x if name == "polygon" else stage.geometry.bounds.position.x/stage.geometry.U+10
-	stage.player.velocity = Vector3.ZERO
-	await frames(3)
-	check(stage.camera_pitch > pitch and stage.camera_pitch < deg_to_rad(25),name+" exiting raises angle gradually")
-	await frames(60)
-	check(is_equal_approx(stage.camera_pitch,deg_to_rad(25)),name+" outside pitch restored")
+	check(not stage.inspection and absf(stage.camera.size-far_size)<.01 and stage.camera.basis.is_equal_approx(side_view),name+" second Tab restores wide view at the same angle")
 
-func approach_roof(stage: Node3D) -> void:
-	stage.inspection = false
-	stage.player.position = stage.geometry.point(Vector2(5670,760))+Vector3.UP*.015
+func walk_under_cover(stage: Node3D, start: Vector3, goal_x: float, name: String) -> void:
+	stage.player.position = start+Vector3.UP*.025
 	stage.player.velocity = Vector3.ZERO
-	await frames(50)
-	var open_pitch: float = stage.camera_pitch
-	var before_roof := false
+	stage.player.invulnerable = true
+	await frames(45)
+	stage.update_camera(1.0)
+	var basis_at_start: Basis = stage.camera.basis
+	var previous: Vector3 = stage.camera.position
+	var max_vertical := 0.0
+	var max_horizontal := 0.0
+	var stable := true
 	Input.action_press("core_right")
-	for i in 320:
-		await physics_frame
-		var x: float = stage.player.position.x*stage.geometry.U
-		if x<6000 and stage.camera_pitch<open_pitch-deg_to_rad(1): before_roof = true
-		if x>6320: break
+	for i in 400:
+		await frames(1)
+		var current: Vector3 = stage.camera.position
+		max_vertical = maxf(max_vertical,absf(current.y-previous.y))
+		max_horizontal = maxf(max_horizontal,absf(current.x-previous.x))
+		stable = stable and stage.camera.basis.is_equal_approx(basis_at_start)
+		previous = current
+		if stage.player.position.x>=goal_x: break
 	Input.action_release("core_right")
-	check(before_roof,"walking camera starts lowering outdoors before reaching the roof")
-	check(stage.player.position.x*stage.geometry.U>6320,"ordinary walking reaches the room (x=%.1f)" % (stage.player.position.x*stage.geometry.U))
+	check(stage.player.position.x>=goal_x,name+" reaches the end of the test route through normal movement")
+	check(stable and max_vertical<.008 and max_horizontal<.15,name+" stable while walking (max vertical %.4f m, horizontal %.4f m/frame)" % [max_vertical,max_horizontal])
 
 func run() -> void:
 	var menu = load("res://scenes/frontend.tscn").instantiate()
@@ -142,7 +139,7 @@ func run() -> void:
 	await frames(5)
 	key(KEY_G,true)
 	await frames(20)
-	check(stage.props_3d.carrying and crate.position.y>.75,"Shift+G lifts the real crate")
+	check(stage.props_3d.carrying and crate.position.y>.75,"Shift+G lifts the real crate (y %.3f)" % crate.position.y)
 	var carry_start: float = crate.position.x
 	Input.action_press("core_right")
 	await frames(26)
@@ -150,7 +147,7 @@ func run() -> void:
 	check(crate.position.x>carry_start+.2 and crate.position.y>.75,"lifted crate follows player across the floor")
 	key(KEY_G)
 	await frames(35)
-	check(not crate.handled and crate.position.y<.45,"release restores rigid body and crate returns to floor")
+	check(not crate.handled and crate.position.y<.45,"release restores rigid body and crate returns to floor (y %.3f)" % crate.position.y)
 	key(KEY_F8)
 	await frames(12)
 	check(not is_instance_valid(crate) and stage.props_3d.fixtures.get_child_count()==16,"F8 restores the original fixtures")
@@ -177,21 +174,39 @@ func run() -> void:
 	print("Barrel trigger shots=",stage.combat.gun.shots_fired-shots," hits=",barrel.bullet_hits if is_instance_valid(barrel) else -1)
 	check(stage.combat.gun.shots_fired>shots and (not is_instance_valid(barrel) or barrel.bullet_hits>0),"mouse aims and fires into the actual barrel")
 	stage.player.invulnerable = false
+	for attempt in 6:
+		if attempt<4:
+			key(KEY_F8)
+		else:
+			var previous_stage: Node = stage
+			await menu.restart_current_level()
+			stage = menu.game
+			stage.set_meta("ubertest_virtual_input",true)
+			check(not is_instance_valid(previous_stage),"menu restart replaces the level")
+		await frames(9)
+		barrel = stage.props_3d.fixtures.get_child(5)
+		var after_reset: Vector3 = barrel.position
+		stage.player.relocate(Vector3(barrel.position.x-.72,.025,0),false)
+		await frames(8)
+		var before_grab: Vector3 = barrel.position
+		key(KEY_G)
+		if attempt==0:
+			await frames(4)
+			key(KEY_G)
+			await frames(7)
+			check(not barrel.handled and absf(barrel.global_basis.y.y)>.95,"cancelled tilt restores upright and releases physics")
+			key(KEY_G)
+		await frames(48)
+		var before_roll: float = barrel.position.x
+		Input.action_press("core_right")
+		await frames(23)
+		Input.action_release("core_right")
+		var travel: float = barrel.position.x-before_roll
+		check(barrel.laid_down and stage.props_3d.grabbed==barrel and travel>.08 and travel<1.5,"barrel rolls on restart cycle %d (after reset %s, before grab %s, moved %.3f)" % [attempt+1,str(after_reset),str(before_grab),travel])
 	key(KEY_F8)
 	await frames(8)
 	await under_roof(stage,stage.geometry.point(Vector2(6350,760)),"polygon")
-	await approach_roof(stage)
-	if "--capture" in OS.get_cmdline_user_args():
-		stage.game_hud.hide()
-		stage.camera_settings.camera_pitch_3d = 9
-		stage.player.position = stage.geometry.point(Vector2(4490,760-190*tan(deg_to_rad(35))))+Vector3.UP*.05
-		stage.player.velocity = Vector3.ZERO
-		stage.inspection = false
-		await frames(45)
-		await capture("ramp_side")
-		stage.inspection = true
-		await frames(12)
-		await capture("ramp_tab")
+	await walk_under_cover(stage,stage.geometry.point(Vector2(5670,760)),63.2,"Polygon roof entry")
 	await menu.return_to_menu()
 	menu.selected_level = "hub"
 	menu.launch(true)
@@ -199,6 +214,14 @@ func run() -> void:
 	stage.set_meta("ubertest_virtual_input",true)
 	await frames(8)
 	await under_roof(stage,stage.geometry.point(stage.geometry.spawn_point),"hub")
+	await menu.return_to_menu()
+	await menu.return_to_menu()
+	menu.select_level("village")
+	stage = menu.game
+	await frames(15)
+	var start: Vector3 = stage.geometry.point(stage.geometry.world_point("05B",Vector2(5.3,0)))
+	await walk_under_cover(stage,start,start.x+10.0,"Village barn floor and ladder")
+	await under_roof(stage,stage.player.position,"village")
 	await menu.return_to_menu()
 	menu.queue_free()
 	await process_frame

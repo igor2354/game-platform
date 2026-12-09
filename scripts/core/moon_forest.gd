@@ -1,7 +1,7 @@
 extends CanvasLayer
 ## Local atmospheric backdrop. No collision, camera or gameplay state is changed.
 const ART = preload("res://resources/core/moon_forest.png")
-const LEFT_ART = preload("res://resources/campaign/prologue_forest_4k.png")
+const LEFT_ART = preload("res://resources/campaign/moon_forest_left_4k.png")
 const EFFECT = preload("res://shaders/core_moon_forest.gdshader")
 const EFFECTS := ["wind","clouds","smoke","fire","water"]
 var lab: CoreMovementLab

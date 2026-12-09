@@ -39,7 +39,7 @@ func _ready() -> void:
 			_:
 				if item.has("position_H"):
 					var offset := _xy(item.position_H)
-					if item.id=="O03": offset.y = -.5
+					if item.id=="O03": offset = Vector2(37.6,-.5)
 					markers[item.id] = item.merged({"position":world_point(panel,offset)})
 	for item in PLAN.OBJECTS:
 		if item.kind == "terrain": _terrain(item,voids)
@@ -49,8 +49,10 @@ func _ready() -> void:
 	for rect in ladder_rects:
 		for x in [rect.position.x,rect.end.x]: box(Rect2(x-2,rect.position.y-72,4,rect.size.y+72),.08,Color("ab985f"),false,-.45)
 		for y in preload("res://scripts/core/ladder_geometry.gd").rung_levels(rect): box(Rect2(rect.position.x,y,rect.size.x,2),.08,Color("ab985f"),false,-.45)
-	for x in [bounds.position.x-.2*H,bounds.end.x]:
-		box(Rect2(x,bounds.position.y,.2*H,bounds.size.y),TERRAIN_DEPTH,Color("526874"))
+	box(Rect2(bounds.position.x-.2*H,bounds.position.y,.2*H,bounds.size.y),TERRAIN_DEPTH,Color("526874"))
+	box(Rect2(bounds.end.x,bounds.position.y,.2*H,bounds.size.y),TERRAIN_DEPTH,Color("526874"))
+	var boundary: StaticBody3D = get_child(-1)
+	boundary.get_meta("blocking_visual").hide()
 
 func _xy(values: Array) -> Vector2:
 	return Vector2(values[0],values[1])
@@ -58,7 +60,10 @@ func _xy(values: Array) -> Vector2:
 func _rectangle(panel: String,values: Array) -> Rect2:
 	return Rect2(world_point(panel,Vector2(values[0],values[1])),Vector2(values[2],values[3])*H)
 
+var evacuation_truck: Node3D
+
 func _vehicle(item: Dictionary) -> void:
+	var first := get_child_count()
 	var corner := world_point(item.panel,Vector2(item.x_H,item.y_H))
 	var width: float = item.width_H*H
 	var height: float = item.height_H*H
@@ -75,6 +80,13 @@ func _vehicle(item: Dictionary) -> void:
 		visual.position = point(corner+Vector2(width*fraction,-height*.22),-.2)
 		visual.material_override = material(Color("343d3c"))
 		add_child(visual)
+	if item.id=="V03":
+		var parts := get_children().slice(first)
+		evacuation_truck = Node3D.new()
+		evacuation_truck.position = point(corner)
+		add_child(evacuation_truck)
+		for part in parts: part.reparent(evacuation_truck)
+		box(Rect2(bounds.end.x,760,3600,100),TERRAIN_DEPTH,Color("637c63"),false)
 
 func _terrain(item: Dictionary,voids: Array[Rect2]) -> void:
 	var bottom := ORIGIN.y+GROUND_BOTTOM*H

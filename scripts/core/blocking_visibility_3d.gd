@@ -32,7 +32,8 @@ func _process(_dt):
      var hit=space.intersect_ray(ray)
      if hit.is_empty(): break
      excluded.append(hit.rid)
-     var mesh=hit.collider.get_meta("blocking_visual",null)
+     if not hit.collider.has_meta("blocking_visual"): continue
+     var mesh=hit.collider.get_meta("blocking_visual")
      if is_instance_valid(mesh): next[mesh]=true
  for mesh in obstructed:
   if is_instance_valid(mesh) and not next.has(mesh): mesh.material_override.set_shader_parameter("cutaway",false)

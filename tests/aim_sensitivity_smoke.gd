@@ -50,7 +50,7 @@ func run() -> void:
 	panel.sensitivity_sliders.hip.value = 180
 	panel.sensitivity_numbers.ads.value = 70
 	check(panel.sensitivity_numbers.hip.value == 180 and panel.sensitivity_sliders.ads.value == 70,"sliders and numeric entry synchronize both ways")
-	panel.apply_button.pressed.emit()
+	panel._apply_sensitivity()
 	check(options.hip_sensitivity == 1.8 and options.ads_sensitivity == .7,"UI applies both sensitivities")
 	panel.sensitivity_sliders.hip.value = 230
 	panel.close()
@@ -58,55 +58,51 @@ func run() -> void:
 	check(panel.sensitivity_sliders.hip.value == 180 and options.hip_sensitivity == 1.8,"Back discards unapplied edits")
 	panel.close()
 	options.apply_preferences(Vector2i.ZERO,false,1.75,.65)
-	for mode in ["polygon","prologue","prologue_v2"]:
-		for character in ["sofia","harry"]:
-			app.selected_level = mode
-			app.selected_character = character
-			app.launch(mode != "polygon")
-			await frames(6)
-			var lab: CoreMovementLab = app.game
-			var hero := lab.player
-			var cursor := lab.aim_cursor
-			var gun := hero.weapon
-			hero.set_physics_process(false)
-			cursor.focus_override = true
-			cursor.sync_context()
-			gun.aim_override = Vector2.INF
-			for data in CATALOG.WEAPONS:
-				CATALOG.equip(gun,data.id)
-				gun.tuning.sway_radius = 0
-				gun.tuning.recoil_auto_enabled = false
-				gun.tuning.aim_mouse_sensitivity = 1.2
-				for rendering in [0,1,2]:
-					lab.camera_settings.stable_pixel_enabled = rendering == 1
-					lab.camera_settings.world_pixel_enabled = rendering == 2
-					lab._camera_settings_changed()
-					for beam in [false,true]:
-						gun.tuning.aim_beam_enabled = beam
-						for ads in [false,true]:
-							gun.aiming = ads
-							cursor.set_screen_point(root.get_visible_rect().size*Vector2(.6,.45))
-							var before := cursor.screen_point()
-							var spread := gun.spread_degrees()
-							var rng_state := gun.rng.state
-							var shots := gun.shots_fired
-							lab._input(motion())
-							var expected: Vector2 = Vector2(8,-4)*1.2*options.aim_sensitivity(ads)
-							# Far world coordinates use float32; tolerate a hundredth of a logical pixel.
-							check((cursor.screen_point()-before).distance_to(expected) < .01 and gun.spread_degrees() == spread and gun.rng.state == rng_state and gun.shots_fired == shots,"relative input only; %s/%s/%s/render%d/beam%s/ADS%s" % [mode,character,data.id,rendering,beam,ads])
-			lab._set_pause(true)
-			lab.pause_menu.settings.open()
-			check(lab.pause_menu.settings.sensitivity_sliders.hip.value == 175 and lab.pause_menu.settings.sensitivity_sliders.ads.value == 65,"pause shares menu preferences: "+mode+character)
-			var point := cursor.world_point()
-			lab._input(motion())
-			check(cursor.world_point().is_equal_approx(point) and not cursor.active,"pause leaves ordinary UI cursor unscaled: "+mode+character)
-			lab._set_pause(false)
-			cursor.set_screen_point(Vector2(800,350))
-			point = cursor.world_point()
-			gun.aiming = not gun.aiming
-			check(cursor.world_point().is_equal_approx(point),"switching ADS without mouse input never moves pointer: "+mode+character)
-			await app.return_to_menu()
-			await frames(2)
+	app.launch(false,true)
+	await frames(6)
+	var lab: CoreMovementLab = app.game
+	var hero := lab.player
+	var cursor := lab.aim_cursor
+	var gun := hero.weapon
+	hero.set_physics_process(false)
+	cursor.focus_override = true
+	cursor.sync_context()
+	gun.aim_override = Vector2.INF
+	for data in CATALOG.WEAPONS:
+		CATALOG.equip(gun,data.id)
+		gun.tuning.sway_radius = 0
+		gun.tuning.recoil_auto_enabled = false
+		gun.tuning.aim_mouse_sensitivity = 1.2
+		for rendering in [0,1,2]:
+			lab.camera_settings.stable_pixel_enabled = rendering == 1
+			lab.camera_settings.world_pixel_enabled = rendering == 2
+			lab._camera_settings_changed()
+			for beam in [false,true]:
+				gun.tuning.aim_beam_enabled = beam
+				for ads in [false,true]:
+					gun.aiming = ads
+					cursor.set_screen_point(root.get_visible_rect().size*Vector2(.6,.45))
+					var before := cursor.screen_point()
+					var spread := gun.spread_degrees()
+					var rng_state := gun.rng.state
+					var shots := gun.shots_fired
+					lab._input(motion())
+					var expected: Vector2 = Vector2(8,-4)*1.2*options.aim_sensitivity(ads)
+					# Far world coordinates use float32; tolerate a hundredth of a logical pixel.
+					check((cursor.screen_point()-before).distance_to(expected) < .01 and gun.spread_degrees() == spread and gun.rng.state == rng_state and gun.shots_fired == shots,"relative input only; %s/render%d/beam%s/ADS%s" % [data.id,rendering,beam,ads])
+	lab._set_pause(true)
+	lab.pause_menu.settings.open()
+	check(lab.pause_menu.settings.sensitivity_sliders.hip.value == 175 and lab.pause_menu.settings.sensitivity_sliders.ads.value == 65,"pause shares menu preferences")
+	var point := cursor.world_point()
+	lab._input(motion())
+	check(cursor.world_point().is_equal_approx(point) and not cursor.active,"pause leaves ordinary UI cursor unscaled")
+	lab._set_pause(false)
+	cursor.set_screen_point(Vector2(800,350))
+	point = cursor.world_point()
+	gun.aiming = not gun.aiming
+	check(cursor.world_point().is_equal_approx(point),"switching ADS without mouse input never moves pointer")
+	await app.return_to_menu()
+	await frames(2)
 	app.queue_free()
 	await frames(2)
 	print("AIM SENSITIVITY: %d/%d passed" % [checks-failures,checks])

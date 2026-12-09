@@ -4,7 +4,7 @@ func check(ok,label):
  if not ok: failures+=1;push_error("FAIL "+label)
 func _initialize(): run.call_deferred()
 func run():
- for id in ["prologue","prologue_v2","hub","terra"]:
+ for id in ["hub","village"]:
   var stage=load("res://scenes/campaign/"+id+"_3d.tscn").instantiate()
   stage.load_user_settings=false
   root.add_child(stage)
@@ -13,16 +13,7 @@ func run():
   check(g.surface_count>0,id+" has physical geometry")
   check(stage.player.position.distance_to(g.point(g.spawn_point))<.1,id+" source spawn")
   check(stage.player.grenades!=null and stage.bullet_time!=null,id+" common systems")
-  var expected_enemies: int = {"prologue":7,"prologue_v2":6,"hub":0,"terra":0}[id]
-  check(stage.combat.enemies.size()==expected_enemies and stage.combat.targets.is_empty(),id+" authored encounters without polygon fixtures")
-  if id in ["prologue","prologue_v2"]:
-   var source=load("res://scripts/campaign/forest_prologue"+("_v2" if id=="prologue_v2" else "")+".gd").new()
-   check(g.ladder_rects==source.ladders,id+" exact source ladders")
-   for rect in source.obstacles:
-    var point=g.point(rect.get_center())
-    var hit=stage.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(point+Vector3.BACK*15,point-Vector3.BACK*15,1))
-    check(not hit.is_empty(),id+" source obstacle collision")
-   source.free()
+  check(stage.combat.enemies.is_empty() and stage.combat.targets.is_empty(),id+" without polygon fixtures")
   if id=="hub":
    check(g.stair_flights.size()==14,"hub stair flights")
    var p=stage.player

@@ -20,6 +20,10 @@ func run() -> void:
 	if not made_hole or damage.geometry.wound_count!=1:
 		failures += 1
 		print("GEOMETRIC WOUND MISSING")
+	for section: MeshInstance3D in damage.geometry.sections.values():
+		if not section.visible or section.get_node_or_null(section.skeleton)!=skeleton or not section.custom_aabb.encloses(damage.geometry.source.get_aabb()):
+			failures += 1
+			print("VISIBLE SECTION INVALID ",section.name)
 	for i in 3: enemy.take_projectile_hit(25.0, point, Vector3.RIGHT, damage.ragdoll.bodies[5])
 	if damage.hit_count != 3: failures += 1
 	if damage.accumulated["forearm_L"] != 75.0: failures += 1

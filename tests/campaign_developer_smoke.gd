@@ -8,7 +8,7 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func new_lab(saved := false) -> void:
-	lab = load("res://scenes/campaign/prologue.tscn").instantiate()
+	lab = load("res://scenes/campaign/hub.tscn").instantiate()
 	lab.load_user_settings = saved
 	lab.settings_path = directory+"/movement.cfg"
 	lab.shooting_settings_path = directory+"/shooting.cfg"

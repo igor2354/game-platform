@@ -65,12 +65,12 @@ func reset() -> void:
 	finisher_target = null
 	finisher_timer.stop()
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or stage.paused or stage.campaign_controls_locked() or stage.developer.developer_mode.enabled or stage.game_hud.editing: return
-	if event.physical_keycode==KEY_Q and is_instance_valid(attacker):
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo() or stage.paused or stage.campaign_controls_locked() or stage.developer.developer_mode.enabled or stage.game_hud.editing: return
+	if event.is_action_pressed("core_evade") and is_instance_valid(attacker):
 		get_viewport().set_input_as_handled()
 		_resolve(true)
-	elif event.physical_keycode==KEY_F and _finisher():
+	elif event.is_action_pressed("core_finisher") and _finisher():
 		get_viewport().set_input_as_handled()
 
 func _finisher() -> bool:

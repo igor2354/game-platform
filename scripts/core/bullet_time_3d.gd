@@ -45,7 +45,8 @@ var projectile_time_weight := .45
 var audio_pitch_weight := .40
 var player_time_weight := .8
 var enemy_time_weight := 1.0
-var manual_held := false
+var manual_feedback := false
+var manual_feedback_until := 0
 var current_scale := 1.0
 var last_event := ""
 var last_rejection := ""
@@ -89,7 +90,7 @@ func _process(_delta: float) -> void:
 	_last_health_ratio = ratio
 	if active_kind == "manual":
 		resource = maxf(0.0, resource - resource_drain * dt)
-		if not manual_held or resource <= 0.0: end_active()
+		if resource <= 0.0: end_active()
 	else:
 		resource = minf(resource_max, resource + resource_recharge * dt)
 	if active_kind != "":
@@ -116,10 +117,10 @@ func request(kind: String, reason := "", force := false) -> bool:
 	elif not profiles.has(kind): why = "Неизвестное событие"
 	elif not profiles[kind].enabled: why = "Профиль выключен"
 	elif stage.paused or stage.player.health <= 0: why = "Пауза или смерть"
-	elif kind == "manual" and resource < resource_minimum and not force: why = "Недостаточно ресурса"
+	elif kind == "manual" and resource < manual_minimum_charge() and not force: why = "Недостаточно ресурса"
 	elif active_kind == kind and not force: why = "Уже активно"
 	elif active_kind != "" and int(profiles[kind].priority) <= int(profiles[active_kind].priority) and not force: why = "Приоритет текущего эффекта"
-	elif not force and now - float(last_trigger.get(kind, -10000.0)) < float(profiles[kind].cooldown): why = "Кулдаун события"
+	elif not force and cooldown_remaining(kind, now) > 0.0: why = "Кулдаун события"
 	elif not force and kind not in ["qte", "cinematic", "manual"] and now - float(last_trigger.get("automatic", -10000.0)) < global_cooldown: why = "Общий кулдаун"
 	else:
 		while not recent.is_empty() and now - recent[0] > 60.0: recent.pop_front()
@@ -157,13 +158,42 @@ func actor_factor(is_player: bool) -> float:
 	var participation := player_time_weight if is_player else enemy_time_weight
 	return lerpf(1.0,current_scale,participation)/maxf(.02,current_scale)
 
-func begin_manual() -> bool:
-	manual_held = true
-	return request("manual", "Ручная активация")
+func cooldown_remaining(kind: String, now: float) -> float:
+	return maxf(0.0, float(profiles[kind].cooldown) - (now - float(last_trigger.get(kind, -10000.0))))
 
-func release_manual() -> void:
-	manual_held = false
-	if active_kind == "manual": end_active()
+func manual_minimum_charge() -> float:
+	return clampf(resource_minimum, .001, resource_max)
+
+func manual_wait_seconds() -> float:
+	if not enabled or not profiles.manual.enabled: return INF
+	var effect_time := 0.0
+	var charge_when_free := resource
+	if active_kind == "manual":
+		effect_time = minf(active_left, resource / resource_drain) if resource_drain > 0.0 else active_left
+		charge_when_free -= effect_time * resource_drain
+	elif active_kind != "" and int(profiles.manual.priority) <= int(profiles[active_kind].priority):
+		effect_time = active_left
+		charge_when_free = minf(resource_max, resource + effect_time * resource_recharge)
+	var deficit := maxf(0.0, manual_minimum_charge() - charge_when_free)
+	if deficit > 0.0 and resource_recharge <= 0.0: return INF
+	var recharge_time := deficit / resource_recharge if deficit > 0.0 else 0.0
+	return maxf(effect_time + recharge_time, cooldown_remaining("manual", Time.get_ticks_msec() / 1000.0))
+
+func begin_manual() -> bool:
+	var started := request("manual", "Ручная активация")
+	manual_feedback = not started and manual_wait_seconds() > 0.0
+	manual_feedback_until = Time.get_ticks_msec() + 2000 if manual_feedback else 0
+	return started
+
+func manual_feedback_text() -> String:
+	if not manual_feedback: return ""
+	var wait := manual_wait_seconds()
+	if is_finite(wait) and wait > 0.0:
+		return "До активации %d с" % ceili(wait)
+	if is_inf(wait) and Time.get_ticks_msec() < manual_feedback_until:
+		return "Выключено" if not enabled or not profiles.manual.enabled else "Заряд не восстанавливается"
+	manual_feedback = false
+	return ""
 
 func end_active() -> void:
 	if active_kind != "": finished.emit(active_kind)
@@ -172,7 +202,7 @@ func end_active() -> void:
 
 func cancel() -> void:
 	end_active()
-	manual_held = false
+	manual_feedback = false
 	hitstop_left = 0.0
 	local_hitstop_left = 0.0
 	current_scale = 1.0
@@ -212,6 +242,8 @@ func apply_values(values: Dictionary) -> void:
 	enemy_time_weight = clampf(enemy_time_weight,0,1)
 	max_per_minute = clampi(max_per_minute, 0, 20)
 	resource_max = maxf(.1, resource_max)
+	resource_drain = maxf(0.0, resource_drain)
+	resource_recharge = maxf(0.0, resource_recharge)
 	resource = minf(resource, resource_max)
 	if not enabled: cancel()
 

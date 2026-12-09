@@ -2,6 +2,8 @@ extends Node3D
 
 const PROP = preload("res://scripts/core/world_prop_3d.gd")
 const U := 100.97598
+const KICK_SECONDS := .44
+const KICK_CONTACT := .15
 var stage
 var leaks := {}
 var patches: Array[Dictionary] = []
@@ -14,6 +16,13 @@ var grab_scan_left := 0.0
 var carrying := false
 var tip_progress := 0.0
 var tip_start := Transform3D.IDENTITY
+var pending_grab := -1
+var grab_key_left := 0.0
+var grab_on_timeout := false
+var kick_queued := false
+var kick_left := 0.0
+var kick_facing := 1.0
+var fixture_reset_steps := 0
 var fuel_time := 0.0
 var puddle_mesh := CylinderMesh.new()
 var flame_mesh := CylinderMesh.new()
@@ -30,10 +39,15 @@ func _ready() -> void:
 	flame_mesh.radial_segments = 5
 	flame_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flame_material.albedo_color = Color("f9a247")
-	reset()
+	reset(true)
 
-func reset() -> void:
-	release_grab()
+func reset(immediate := false) -> void:
+	cancel_grab_key()
+	kick_left = 0.0
+	if is_instance_valid(grabbed): set_grab_collision_exception(false)
+	grabbed = null
+	carrying = false
+	tip_progress = 0.0
 	grab_available = false
 	grab_scan_left = 0
 	fuel_clock = 0
@@ -45,6 +59,13 @@ func reset() -> void:
 		fixtures.queue_free()
 	fixtures = Node3D.new()
 	add_child(fixtures)
+	if immediate:
+		spawn_fixtures()
+	else:
+		# Let the physics server discard the old contacts before reusing the positions.
+		fixture_reset_steps = 2
+
+func spawn_fixtures() -> void:
 	if "map_id" in stage.geometry:
 		return
 	spawn_prop(PROP.Kind.CRATE,stage.geometry.point(Vector2(-560,590)))
@@ -105,11 +126,87 @@ func break_prop(body: RigidBody3D) -> void:
 
 func release_grab() -> void:
 	if is_instance_valid(grabbed):
-		stage.player.remove_collision_exception_with(grabbed)
+		if tip_progress>0.0 and grabbed.is_inside_tree(): grabbed.global_transform = tip_start
+		set_grab_collision_exception(false)
 		grabbed.set_handled(false)
 	grabbed = null
 	carrying = false
 	tip_progress = 0.0
+
+func set_grab_collision_exception(enabled: bool) -> void:
+	if enabled:
+		stage.player.add_collision_exception_with(grabbed)
+		grabbed.add_collision_exception_with(stage.player)
+	else:
+		stage.player.remove_collision_exception_with(grabbed)
+		grabbed.remove_collision_exception_with(stage.player)
+
+func queue_grab(lift: bool) -> void:
+	pending_grab = 1 if lift else 0
+
+func cancel_grab_key() -> void:
+	grab_key_left = 0.0
+	grab_on_timeout = false
+	kick_queued = false
+	pending_grab = -1
+
+func handle_grab_key(lift: bool) -> void:
+	if lift or not stage.player.tuning.kick_3d_enabled or preload("res://scripts/ui/control_bindings.gd").has_binding("core_kick"):
+		cancel_grab_key()
+		queue_grab(lift)
+	elif grab_key_left>0.0:
+		queue_kick()
+	elif not kick_queued and kick_left<=0.0:
+		grab_key_left = stage.player.tuning.kick_3d_double_tap
+		grab_on_timeout = not is_instance_valid(grabbed)
+		if not grab_on_timeout: queue_grab(false)
+
+func queue_kick() -> void:
+	grab_key_left = 0.0
+	kick_facing = stage.player.shown_face
+	kick_queued = true
+
+func can_kick() -> bool:
+	var player = stage.player
+	return player.tuning.kick_3d_enabled and player.is_on_floor() and player.health>0 \
+		and not player.model.death_ragdoll.active and not player.climbing and not player.parkour.active \
+		and player.traversal.is_empty() and player.dash_left<=0 and player.slide_left<=0 \
+		and player.get_up_left<=0 and not player.crouching and not player.grenades.busy() \
+		and not is_instance_valid(grabbed) and not stage.bullet_time_actions.finishing() \
+		and not stage.campaign_controls_locked() and not stage.developer.developer_mode.enabled \
+		and not stage.game_hud.editing
+
+func tick_kick(dt: float) -> void:
+	if kick_left<=0.0: return
+	if not can_kick():
+		kick_left = 0.0
+		return
+	var elapsed_before := KICK_SECONDS-kick_left
+	kick_left = maxf(0.0,kick_left-dt)
+	if elapsed_before<KICK_CONTACT and KICK_SECONDS-kick_left>=KICK_CONTACT:
+		kick_contact()
+
+func kick_contact() -> void:
+	var player = stage.player
+	var reach: float = player.tuning.kick_3d_reach
+	var direction := Vector3.RIGHT*kick_facing
+	var space := get_world_3d().direct_space_state
+	var hit := {}
+	var distance := INF
+	for height in [.34,.58]:
+		var origin: Vector3 = player.global_position+Vector3.UP*height
+		var probe := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin,origin+direction*reach,1|4|8,[player.get_rid()]))
+		if not probe.is_empty() and origin.distance_squared_to(probe.position)<distance:
+			hit = probe
+			distance = origin.distance_squared_to(probe.position)
+	if hit.is_empty(): return
+	var body = hit.collider
+	var speed: float = player.tuning.kick_3d_push_speed
+	if body is PROP and not body.freeze and not body.finish_pending and body.world_interactable():
+		# Use the rigid-body impulse only. Barrel damage and ignition stay on their own paths.
+		body.apply_central_impulse(direction*minf(body.mass*speed,24.0))
+	elif body is CharacterBody3D and body.has_method("receive_kick"):
+		body.receive_kick(direction*speed)
 
 func toggle_grab(lift := false) -> void:
 	if is_instance_valid(grabbed):
@@ -128,7 +225,7 @@ func toggle_grab(lift := false) -> void:
 	elif grabbed.is_barrel() and not grabbed.laid_down:
 		tip_start = grabbed.global_transform
 		tip_progress = .001
-		stage.player.add_collision_exception_with(grabbed)
+		set_grab_collision_exception(true)
 		grabbed.set_handled(true)
 
 func lift_crate() -> bool:
@@ -137,7 +234,7 @@ func lift_crate() -> bool:
 	var wanted_y: float = stage.player.global_position.y+.91
 	if grabbed.test_move(grabbed.global_transform,Vector3.UP*(wanted_y-grabbed.global_position.y)):
 		return false
-	stage.player.add_collision_exception_with(grabbed)
+	set_grab_collision_exception(true)
 	grabbed.set_handled(true)
 	carrying = true
 	return true
@@ -153,19 +250,18 @@ func tick_tip(dt: float) -> void:
 	if grabbed.test_move(candidate,Vector3.ZERO,null,.002,true):
 		candidate.origin.y += .025
 		if grabbed.test_move(candidate,Vector3.ZERO,null,.002,true):
-			grabbed.global_transform = tip_start
 			release_grab()
 			return
 	grabbed.global_transform = candidate
 	if tip_progress >= 1:
 		grabbed.laid_down = true
 		tip_progress = 0.0
-		stage.player.remove_collision_exception_with(grabbed)
+		set_grab_collision_exception(false)
 		grabbed.set_handled(false)
 
 func find_grabbable() -> RigidBody3D:
 	var p = stage.player
-	if not p.tuning.push_enabled or not p.is_on_floor() or p.health <= 0 or p.model.death_ragdoll.active or p.climbing or p.parkour.active or p.dash_left > 0 or p.slide_left > 0 or p.grenades.busy():
+	if kick_left>0.0 or not p.tuning.push_enabled or not p.is_on_floor() or p.health <= 0 or p.model.death_ragdoll.active or p.climbing or p.parkour.active or p.dash_left > 0 or p.slide_left > 0 or p.grenades.busy():
 		return null
 	# Aim and body facing can disagree in this side view. Prefer the nearest
 	# reachable surface, with both rays stopped by walls and other bodies.
@@ -292,10 +388,31 @@ func _fuel_path(a: Vector3,b: Vector3,except: Array[RID] = []) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,1|8,except)).is_empty()
 
 func _physics_process(dt: float) -> void:
+	if fixture_reset_steps>0:
+		fixture_reset_steps -= 1
+		if fixture_reset_steps==0: spawn_fixtures()
 	if stage.player.health <= 0 or stage.player.model.death_ragdoll.active:
 		release_grab()
-	if stage.paused:
+	if stage.paused or stage.player.health<=0 or stage.player.model.death_ragdoll.active:
+		cancel_grab_key()
+		if not stage.paused: kick_left = 0.0
 		return
+	if stage.campaign_controls_locked() or stage.developer.developer_mode.enabled or stage.game_hud.editing:
+		cancel_grab_key()
+	if kick_queued:
+		kick_queued = false
+		if pending_grab==0 and is_instance_valid(grabbed):
+			pending_grab = -1
+			release_grab()
+		if can_kick() and kick_left<=0.0:
+			kick_left = KICK_SECONDS
+	if grab_key_left>0.0:
+		grab_key_left = maxf(0.0,grab_key_left-dt)
+		if grab_key_left<=0.0 and grab_on_timeout: queue_grab(false)
+	if pending_grab>=0:
+		var lift := pending_grab==1
+		pending_grab = -1
+		toggle_grab(lift)
 	grab_scan_left -= dt
 	if grab_scan_left <= 0:
 		grab_scan_left = .12

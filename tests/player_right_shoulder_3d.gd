@@ -51,7 +51,9 @@ func run():
   p._process(1.0/120)
   var stock: Vector3=m.to_local(c.pivot.to_global(preload("res://scripts/core/player_weapon_pose_3d.gd").BUTT))
   check(stock.x<-.07,"stock remains anatomical right "+str(i))
-  check(c.pivot.global_basis.x.dot(c.aim_direction.rotated(Vector3.UP,angle_difference(m.weapon_target_yaw,m.rotation.y)))>.9999,"weapon follows rendered yaw")
+  var yaw_delta: float = angle_difference(m.weapon_target_yaw,m.rotation.y)
+  var intended: Vector3 = c.ballistic_direction(c.pivot.to_global(c.muzzle)) if absf(yaw_delta)<.20 else c.aim_direction.rotated(Vector3.UP,yaw_delta)
+  check(c.shot_direction().dot(intended)>.998,"weapon follows muzzle convergence or the ongoing body turn")
   for side in ["r_","l_"]:
    var error: float=m.rig.to_global(m._joint(side+"hand")).distance_to(m.weapon_grips[0 if side=="r_" else 1])
    max_grip_error=maxf(max_grip_error,error)
@@ -105,7 +107,7 @@ func run():
  c.gun.firing=true
  c.gun.cooldown=1
  c.finish_tick()
- check(c.shot_direction().dot(c.aim_direction)>.999,"first fire raises barrel")
+ check(c.shot_direction().dot(c.ballistic_direction(c.pivot.to_global(c.muzzle)))>.999,"first fire raises barrel towards the ballistic aim point")
  c.gun.firing=false
  # Every visible flash vertex must lie outside the barrel exit.
  c.effects.flash.start(c.gun.tuning,"stg44")
