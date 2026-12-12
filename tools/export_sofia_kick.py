@@ -16,7 +16,10 @@ scene = bpy.context.scene
 rig = next(obj for obj in scene.objects if obj.type == "ARMATURE" and obj.pose.bones.get("hip"))
 bones = [bone.name for bone in rig.data.bones if bone.use_deform]
 assert len(bones) == len(set(bones)) == 61
-assert scene.frame_start == 1 and scene.frame_end == 88 and scene.render.fps == 60
+# Runtime sample indices stay on the original 60 Hz timeline.
+assert scene.render.fps in (60, 120) and scene.render.fps_base == 1
+step = scene.render.fps // 60
+assert (scene.frame_start, scene.frame_end) == (1, 1 + (88 - 1) * step)
 
 # Blender +X is the author's direction of travel. The game avatar faces +Z.
 blender_to_game = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
@@ -27,7 +30,7 @@ scale = 1.75 / 1.610654
 
 
 def evaluated_pose(frame):
-    scene.frame_set(frame)
+    scene.frame_set(1 + (frame - 1) * step)
     bpy.context.view_layer.update()
     return rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
 
@@ -40,7 +43,7 @@ rest = {name: (rig.matrix_world @ rig.data.bones[name].matrix_local).to_quaterni
         for name in bones}
 rows = []
 previous = {}
-for frame in range(scene.frame_start, scene.frame_end + 1):
+for frame in range(1, 89):
     pose = evaluated_pose(frame)
     row = []
     for name in bones:
@@ -58,7 +61,7 @@ for frame in range(scene.frame_start, scene.frame_end + 1):
 output.write_text(
     '[gd_resource type="Resource" format=3]\n\n[resource]\n'
     + 'metadata/bones = PackedStringArray(' + ', '.join(f'"{name}"' for name in bones) + ')\n'
-    + f'metadata/first_frame = {scene.frame_start}\nmetadata/last_frame = {scene.frame_end}\n'
+    + 'metadata/first_frame = 1\nmetadata/last_frame = 88\n'
     + 'metadata/fps = 60\nmetadata/contact_frame = 43\n'
     + 'metadata/poses = PackedFloat32Array(\n' + ',\n'.join(rows) + '\n)\n',
     encoding="utf-8",

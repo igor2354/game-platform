@@ -124,7 +124,7 @@ func run() -> void:
 	stage.player.facing = 1 # Away from the crate, as with the cursor on the other side.
 	await frames(15)
 	key(KEY_G)
-	await frames(2)
+	await frames(ceili(stage.player.tuning.kick_3d_double_tap*60)+2)
 	check(stage.props_3d.grabbed==crate,"keyboard G grabs actual Polygon crate even with facing away")
 	var before: float = crate.position.x
 	Input.action_press("core_left")
@@ -138,7 +138,7 @@ func run() -> void:
 	stage.player.position = crate.position+Vector3(.83,-crate.position.y+.02,0)
 	await frames(5)
 	key(KEY_G,true)
-	await frames(20)
+	await frames(ceili(stage.player.model.grab_crate_clip.DURATION*60)+20)
 	check(stage.props_3d.carrying and crate.position.y>.75,"Shift+G lifts the real crate (y %.3f)" % crate.position.y)
 	var carry_start: float = crate.position.x
 	Input.action_press("core_right")
@@ -191,9 +191,12 @@ func run() -> void:
 		var before_grab: Vector3 = barrel.position
 		key(KEY_G)
 		if attempt==0:
-			await frames(4)
+			# Wait for the single G to resolve before testing cancellation.
+			var tap_ticks := ceili(stage.player.tuning.kick_3d_double_tap*60)
+			await frames(tap_ticks+4)
+			check(barrel.handled and stage.props_3d.tip_progress>0,"tilt started before cancellation")
 			key(KEY_G)
-			await frames(7)
+			await frames(tap_ticks+2)
 			check(not barrel.handled and absf(barrel.global_basis.y.y)>.95,"cancelled tilt restores upright and releases physics")
 			key(KEY_G)
 		await frames(48)

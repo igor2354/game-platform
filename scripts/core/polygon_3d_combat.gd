@@ -454,6 +454,7 @@ func _process(dt: float) -> void:
 	stage.player.model.weapon_grips = [] if hide_weapon or holster_blend>.72 else [pivot.to_global(rear_grip),pivot.to_global(support)]
 	if is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed):
 		stage.player.model.weapon_grips = stage.props_3d.grip_points()
+		stage.player.weapon_visual_facing = signf(stage.props_3d.grabbed.global_position.x-stage.player.global_position.x)
 	stage.player.model.weapon_pose = {"combat":self,"ads":reload_stance_ads if gun.reload_left>0 else stance_ads,"calm":stance_calm,"support":pivot.to_global(support)} if gun.weapon_id in ["stg44","mp40","m1911","svt"] and not hide_weapon and holster_blend<=.01 else {}
 	gun.set_physics_process(not stage.paused)
 	if disabled: gun.cancel_reload()

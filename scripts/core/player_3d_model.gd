@@ -3,8 +3,10 @@ const TRAVERSAL_POSE = preload("res://scripts/core/player_traversal_pose_3d.gd")
 const MANTLE_CLIP = preload("res://scripts/core/player_mantle_clip_3d.gd")
 var mantle_clip = MANTLE_CLIP.new()
 var run_jump_clip = preload("res://scripts/core/player_run_jump_clip_3d.gd").new()
+var stg_walk = preload("res://scripts/core/player_run_jump_clip_3d.gd").new()
 var kick_clip = preload("res://scripts/core/player_kick_clip_3d.gd").new()
 var crouch_clip = preload("res://scripts/core/player_crouch_clip_3d.gd").new()
+var grab_crate_clip = preload("res://scripts/core/player_grab_crate_clip_3d.gd").new()
 const ASSET = preload("res://resources/core/sofia_3d/Sofia.glb")
 const UNITS_PER_METER := 63.42 / 1.61
 const SIDES := {"Near":"r_", "Far":"l_"}
@@ -60,8 +62,10 @@ func _ready() -> void:
  model.position.y -= rig.get_bone_global_rest(indices.r_foot).origin.y
  mantle_clip.bind(self)
  run_jump_clip.bind(self)
+ stg_walk.bind(self,preload("res://resources/core/sofia_3d/sofia_stg_walk.tres"))
  kick_clip.bind(self)
  crouch_clip.bind(self)
+ grab_crate_clip.bind(self)
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
@@ -187,6 +191,9 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if actor is CharacterBody3D: run_jump_clip.update(actor,mode,phase,delta,authored_mantle)
  var authored_run_jump: bool = run_jump_clip.weight>0.0
  var authored_stg: bool = authored_run_jump and run_jump_clip.uses_authored_weapon(self)
+ stg_walk.weight = 1.0 if mode=="walk" and not authored_run_jump and crouch_clip.weight<=0.0 and actor is CharacterBody3D and actor.mode=="walk" and absf(actor.velocity.x)>.05 else 0.0
+ var walking_stg: bool = stg_walk.uses_authored_weapon(self)
+ if not walking_stg: stg_walk.weight = 0.0
  if delta > 0 and actor is CharacterBody3D:
   var body := actor as CharacterBody3D
   var acceleration: float = (body.velocity.x-last_horizontal_velocity)/delta
@@ -202,7 +209,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if authored_run_jump and (weapon_pose.is_empty() or authored_stg) and absf(actor.velocity.x)>.15:
   face = signf(actor.velocity.x)
  var yaw := PI/2 if face > 0 else -PI/2
- if not weapon_pose.is_empty() and mode not in ["run","sprint","kick"] and not on_stairs and not burst and not traversing and not authored_mantle and not authored_stg:
+ if not weapon_pose.is_empty() and mode not in ["run","sprint","kick"] and not on_stairs and not burst and not traversing and not authored_mantle and not authored_stg and not walking_stg:
   var aim: Vector3 = weapon_pose.combat.aim_direction
   var vertical := 0.0 if weapon_pose.combat.inspection.active() else smoothstep(.68,.98,absf(aim.y))
   yaw = lerp_angle(yaw,0.0 if aim.y<0 else PI,vertical)
@@ -329,9 +336,14 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if mode in ["run","sprint"]: run_arms(phase,mode=="sprint")
  elif mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode,phase)
  if authored_run_jump: run_jump_clip.apply_pose(self,actor.run_jump_motion==1)
+ if walking_stg:
+  stg_walk.sample_frame(fposmod(phase,1.0)*stg_walk.last)
+  stg_walk.apply_pose(self,false)
  var authored_crouch: bool = crouch_clip.weight>0.0 and not authored_run_jump
  if authored_crouch: crouch_clip.apply_pose(self)
- if not weapon_pose.is_empty() and mode!="kick" and not authored_stg:
+ if grab_crate_clip.active and weapon_grips.size()==2 and mode in ["idle","walk"]:
+  grab_crate_clip.apply_pose(self,mode=="walk")
+ if not weapon_pose.is_empty() and mode!="kick" and not authored_stg and not walking_stg:
   # Keep the authored lower-body placement during the standing transition.
   preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,"crouch" if authored_crouch and mode=="idle" else mode)
  finish_pose(delta,mode=="kick")
@@ -340,13 +352,17 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if vaulting: TRAVERSAL_POSE.vault_contact(self,phase,actor)
  mantle_clip.release_offset(self)
  var slope_gait := walking_slope(actor,mode)
- if authored_crouch and mode in ["idle","crouch"] and slope_pose_grade.length_squared()<SLOPE_EPSILON*SLOPE_EPSILON:
+ if (walking_stg or (authored_crouch and mode in ["idle","crouch"])) and slope_pose_grade.length_squared()<SLOPE_EPSILON*SLOPE_EPSILON:
   feet.clear_contacts()
  else:
   feet.solve(self,mode,0.0 if mode=="kick" else delta,slope_gait)
  run_foot_lock(not authored_run_jump and not slope_gait and mode in ["run","sprint"] and feet.weight <= 0 and transition_left <= 0)
  slope_foot_lock(slope_gait,mode,delta)
  if landing_compression>.001 and not slope_gait and not authored_run_jump: TRAVERSAL_POSE.absorb_landing(self,landing_compression)
+ if walking_stg:
+  stg_walk.place_weapon(self,true)
+  grenade_hands(delta)
+  return
  if authored_stg:
   run_jump_clip.place_weapon(self)
   grenade_hands(delta)
@@ -361,7 +377,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
    var hand_slot := 0 if side=="Near" else 1
    if weapon_pose.is_empty():
     var shoulder := _joint(prefix+"upperarm")
-    _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",shoulder+Vector3(.18 if side=="Near" else -.18,-.35,-.28),rig.to_local(weapon_grips[hand_slot]))
+    var reach := rig.to_local(weapon_grips[hand_slot])
+    if grab_crate_clip.active:
+     reach = _joint(prefix+"hand").lerp(reach,smoothstep(.35,.60,grab_crate_clip.elapsed))
+    _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",shoulder+Vector3(.18 if side=="Near" else -.18,-.35,-.28),reach)
    else:
     var c: Node3D = weapon_pose.combat
     var palm: Vector3 = palm_axes[hand_slot]
@@ -488,6 +507,7 @@ func slope_foot_lock(active: bool, mode: String, delta: float) -> void:
  if not active:
   slope_locks.fill(null)
   slope_step_weight = 0.0
+  if mode=="idle": slope_step_phase = 0.0
   return
  var actor := get_parent() as CharacterBody3D
  var direction := signf(actor.velocity.x)

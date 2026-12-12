@@ -45,6 +45,7 @@ func _ready() -> void:
 
 func reset(immediate := false) -> void:
 	cancel_grab_key()
+	if is_instance_valid(stage.player) and is_instance_valid(stage.player.model): stage.player.model.grab_crate_clip.cancel()
 	kick_left = 0.0
 	kick_hit = false
 	if is_instance_valid(grabbed): set_grab_collision_exception(false)
@@ -128,6 +129,7 @@ func break_prop(body: RigidBody3D) -> void:
 	body.queue_free()
 
 func release_grab() -> void:
+	if is_instance_valid(stage.player) and is_instance_valid(stage.player.model): stage.player.model.grab_crate_clip.cancel()
 	if is_instance_valid(grabbed):
 		if tip_progress>0.0 and grabbed.is_inside_tree(): grabbed.global_transform = tip_start
 		set_grab_collision_exception(false)
@@ -232,6 +234,7 @@ func toggle_grab(lift := false) -> void:
 	grabbed = find_grabbable()
 	if not is_instance_valid(grabbed):
 		return
+	if grabbed.kind==PROP.Kind.CRATE: stage.player.model.grab_crate_clip.start()
 	grab_delay = stage.player.tuning.push_activation_delay
 	stage.combat.gun.cancel_reload()
 	if lift:
@@ -252,6 +255,8 @@ func lift_crate() -> bool:
 	set_grab_collision_exception(true)
 	grabbed.set_handled(true)
 	carrying = true
+	if not stage.player.model.grab_crate_clip.active:
+		stage.player.model.grab_crate_clip.start()
 	return true
 
 func tick_tip(dt: float) -> void:
@@ -298,11 +303,13 @@ func find_grabbable() -> RigidBody3D:
 
 func tick_grab(player, dt: float, axis: float) -> bool:
 	if not is_instance_valid(grabbed):
+		if player.model.grab_crate_clip.active: release_grab()
 		return false
 	if not player.tuning.push_enabled or not player.is_on_floor() or player.health <= 0 or player.model.death_ragdoll.active or grabbed.finish_pending or grabbed.fuse>=0 or grabbed.global_position.distance_to(player.global_position)>1.65:
 		release_grab()
 		return false
 	grab_delay = maxf(0,grab_delay-dt)
+	player.model.grab_crate_clip.advance(dt)
 	if tip_progress>0:
 		tick_tip(dt)
 		player.velocity.x = 0
@@ -329,6 +336,12 @@ func tick_grab(player, dt: float, axis: float) -> bool:
 	return true
 
 func tick_carry(player, dt: float, axis: float) -> bool:
+	var clip = player.model.grab_crate_clip
+	if clip.active and clip.elapsed<clip.DURATION:
+		player.velocity = Vector3.DOWN*.1
+		player.move_and_slide()
+		update_grab_pose(player,dt)
+		return true
 	var lift := Vector3.UP*clampf(player.global_position.y+.91-grabbed.global_position.y,-dt*3,dt*3)
 	if not grabbed.test_move(grabbed.global_transform,lift):
 		grabbed.global_position += lift

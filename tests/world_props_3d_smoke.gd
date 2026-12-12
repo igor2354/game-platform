@@ -37,6 +37,7 @@ func run() -> void:
 	await frames(10)
 	props.toggle_grab()
 	check(props.grabbed==test_crate,"G acquires reachable rigid prop")
+	check(stage.player.model.grab_crate_clip.active,"crate grab starts Sofia's authored animation")
 	var initial: float = test_crate.position.x
 	Input.action_press("core_right")
 	await frames(25)

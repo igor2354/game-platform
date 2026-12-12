@@ -19,8 +19,10 @@ var row_a := 0
 var row_b := 0
 var mix := 0.0
 
-func bind(model: Node3D) -> void:
-	for name in CLIP.get_meta("bones"):
+func bind(model: Node3D, source: Resource = CLIP) -> void:
+	track = source.get_meta("poses")
+	last = source.get_meta("last_frame")
+	for name in source.get_meta("bones"):
 		var index: int = model.indices[name]
 		if name=="r_hand": hand_slot = slots.size()
 		slots.append(index)
@@ -55,6 +57,10 @@ func update(actor: CharacterBody3D, mode: String, phase: float, dt: float, mantl
 		actor.run_jump_motion = 0
 		elapsed = 0.0
 	if weight<=0.0: return
+	sample_frame(frame)
+
+func sample_frame(at: float) -> void:
+	frame = at
 	var stride := (slots.size()+1)*WIDTH
 	row_a = floori(frame)*stride
 	row_b = mini(floori(frame)+1,last)*stride
@@ -95,7 +101,7 @@ func uses_authored_weapon(model: Node3D) -> bool:
 	return (combat.gun.weapon_id=="stg44" and not combat.gun.aiming and not combat.gun.firing
 		and not Input.is_action_pressed("core_fire") and combat.gun.reload_left<=0.0 and not combat.inspection.active())
 
-func place_weapon(model: Node3D) -> void:
+func place_weapon(model: Node3D, pivot_space := false) -> void:
 	var combat: Node3D = model.weapon_pose.combat
 	var rig: Skeleton3D = model.rig
 	var offset := (hand_slot+1)*WIDTH
@@ -103,6 +109,9 @@ func place_weapon(model: Node3D) -> void:
 	var source_weapon := Transform3D(sampled_basis(0),position_at(0))
 	var live_hand := rig.get_bone_global_pose(slots[hand_slot])
 	var world_weapon := rig.global_transform*live_hand*source_hand.affine_inverse()*source_weapon
+	if pivot_space:
+		combat.pivot.global_transform = world_weapon.orthonormalized()
+		return
 	var mount: Node3D = combat.stg_model
 	var basis := (world_weapon.basis*mount.basis.inverse()).orthonormalized()
 	combat.pivot.global_transform = Transform3D(basis,world_weapon.origin-basis*mount.position)

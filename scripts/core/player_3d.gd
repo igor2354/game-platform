@@ -123,6 +123,7 @@ func restore_crouch(short: bool) -> void:
 	model.crouch_clip.reset(crouching)
 	mode = "crouch" if crouching else "idle"
 	visual_mode = mode
+	phase = 0.0
 	visual_phase = 0.0
 
 func posture(short: bool) -> void:
@@ -350,14 +351,21 @@ func _physics_process(dt: float) -> void:
 		backpedal = not backpedal
 		backpedal_hold = 0
 	if mode != "run": backpedal = false
-	var stride := (46.96630859375 if mode == "walk" or (mode=="run" and ((weapon_aiming and not vertical_aim) or backpedal)) else 190.0 if mode == "run" else 85.0 if mode == "sprint" else 64.0)*2.85/U
+	var next_visual := "walk" if mode=="run" and ((weapon_aiming and not vertical_aim) or backpedal) else mode
+	# The 16-pose run contains two strides. Walk and sprint contain one.
+	# Transfer the supporting leg only while moving, never across a stop.
+	if visual_mode=="run" and next_visual in ["walk","sprint"]:
+		phase = fposmod(phase*2.0,1.0)
+	elif visual_mode in ["walk","sprint"] and next_visual=="run":
+		phase *= .5
+	var stride := (46.96630859375 if next_visual=="walk" else 190.0 if mode == "run" else 85.0 if mode == "sprint" else 64.0)*2.85/U
 	stride *= model.scale.x
 	var travel := position-physics_previous
 	var distance := Vector2(travel.x,travel.y).length() if grounded and is_on_floor() and absf(get_floor_normal().x)>.02 else absf(velocity.x)*dt
-	phase = fposmod(phase + distance/stride*(-1.0 if backwards else 1.0),1)
+	phase = 0.0 if mode=="idle" else fposmod(phase + distance/stride*(-1.0 if backwards else 1.0),1)
 	if parkour.active: mode = parkour.stage
 	if climbing: phase = fposmod((position.y*U-760+ladder.position.y+6)/preload("res://scripts/core/player_3d_model.gd").CLIMB_CYCLE,1)
-	visual_mode = "walk" if mode=="run" and ((weapon_aiming and not vertical_aim) or backpedal) else mode
+	visual_mode = mode if parkour.active else next_visual
 	visual_phase = phase
 	if mode == "crouch" and absf(velocity.x)>.05: visual_mode = "crouch_walk"
 	if mode == "jump":
@@ -504,13 +512,19 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 			coyote = 0
 			grounded = false
 		if not grounded and not held: velocity.y = minf(velocity.y,value("jump_cut_speed"))
-		mode = "crouch" if crouching else "sprint" if sprinting else "walk" if walking else "run" if absf(velocity.x)>.05 else "idle"
+		# Releasing Ctrl and direction together must not insert a run during braking.
+		var walk_pose := walking if axis!=0 else mode=="walk"
+		mode = "crouch" if crouching else "sprint" if sprinting else "walk" if walk_pose else "run"
 		if not grounded: mode = "jump"
 	var snap := floor_snap_length
 	if grounded and (mode in ["dash","slide"]): floor_snap_length = maxf(snap,velocity.length()*dt+.002)
 	var from := position
 	var downward_speed := maxf(0.0,-velocity.y)
 	advance_motion()
+	# Ctrl requests a speed. Only actual ground travel selects a gait,
+	# including when a wall stops the body with input still held.
+	if mode in ["walk","run","sprint"] and is_on_floor() and (absf(velocity.x)<=.05 or absf(position.x-from.x)<=.05*dt):
+		mode = "idle"
 	if not grounded and is_on_floor():
 		var impact := downward_speed*get_floor_normal().y
 		if mode=="jump":

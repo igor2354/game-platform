@@ -77,7 +77,8 @@ func solve(m: Node3D,mode: String,dt: float,slope_gait := false) -> void:
   if anchors.size()<=i:
    # A running foot may be high in the air: a turn starts under it, on the floor.
    var foot: Vector3 = m.rig.to_global(m._joint(prefix+"foot"))-Vector3.UP*(.06443*m.rig.global_basis.get_scale().x)
-   if run_turn: foot.y = goal.y
+   # Do not anchor the trailing foot in midair during the blend to idle.
+   if run_turn or mode=="idle": foot.y = goal.y
    if sloped: foot.y = m.slope_y(foot)
    anchors.append(foot)
    yaws.append(m.rotation.y)

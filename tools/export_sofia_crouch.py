@@ -15,7 +15,10 @@ scene = bpy.context.scene
 rig = next(o for o in scene.objects if o.type == "ARMATURE" and o.pose.bones.get("hip"))
 bones = [b.name for b in rig.data.bones if b.use_deform]
 assert len(bones) == 61
-assert (scene.frame_start, scene.frame_end, scene.render.fps) == (1, 102, 60)
+# Runtime sample indices stay on the original 60 Hz timeline.
+assert scene.render.fps in (60, 120) and scene.render.fps_base == 1
+step = scene.render.fps // 60
+assert (scene.frame_start, scene.frame_end) == (1, 1 + (102 - 1) * step)
 ENTRY_END, HOLD_END = 36, 67
 # The authored file faces +X and uses a 1.75 m figure. The game skeleton
 # faces +Z and is scaled from 1.610654 m by the player model.
@@ -25,7 +28,7 @@ export_rotation = facing.to_quaternion()
 rest_conversion = blender_to_game.to_quaternion().inverted()
 scale = 1.75 / 1.610654
 def evaluated(frame):
-    scene.frame_set(frame)
+    scene.frame_set(1 + (frame - 1) * step)
     bpy.context.view_layer.update()
     return rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
 
