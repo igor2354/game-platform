@@ -121,7 +121,7 @@ func refresh() -> void:
  var capsule := collision_shape.shape as CapsuleShape3D
  capsule.height = .84 if crossing_obstacle() else 1.8
  if crossing_obstacle(): collision_shape.position.y = .42
- if health>0 and crawling() and not crossing_obstacle() and knockdown_left<=0 and is_instance_valid(collision_shape):
+ if health>0 and crawling() and not crossing_obstacle() and not is_prone() and is_instance_valid(collision_shape):
   collision_shape.rotation.z = PI*.5
   collision_shape.position.y = .30
  if is_instance_valid(label): label.position.y = .9 if crawling() else 2.1
@@ -133,12 +133,19 @@ func finish_obstacle() -> void:
  obstacle = null
  refresh()
 
-func receive_kick(impulse: Vector3) -> void:
- if health<=0 or has_node("BlastRecovery"): return
+func receive_kick(impulse: Vector3,chance := .45,stagger_duration := .65,down_duration := 1.0) -> bool:
+ if health<=0 or has_node("BlastRecovery"): return false
  if crossing_obstacle(): finish_obstacle()
  attack_left = 0.0
  recovery = 0.0
- knock_down(.52,impulse)
+ shove_charge = 0.0
+ if is_prone() or randf()<clampf(chance,0,1):
+  knock_down(down_duration,impulse)
+  state = "knocked_down"
+ else:
+  stagger(stagger_duration,impulse)
+  state = "staggered"
+ return true
 
 func on_top_shove(dt: float) -> bool:
  if crawling() or biting() or not tuning.combat_enabled or not tuning.shove_enabled or shove_cooldown>0 or target.health<=0 or not is_on_floor() or not target.is_on_floor() or target.position.y-position.y<1.3 or target.position.y-position.y>2.0 or absf(target.position.x-position.x)>.39:
@@ -167,11 +174,11 @@ func _physics_process(dt: float) -> void:
   if crossing_obstacle(): finish_obstacle()
   state = "dead"
   return
- if crossing_obstacle() and (knockdown_left>0.0 or stun_left>0.0 or has_node("BlastRecovery")):
+ if crossing_obstacle() and (is_prone() or stagger_left>0.0 or stun_left>0.0 or has_node("BlastRecovery")):
   finish_obstacle()
  if has_node("BlastRecovery") or tick_disability(dt):
   attack_left = 0
-  state = "knocked_down" if has_node("BlastRecovery") or knockdown_left>0 else "stunned"
+  state = "knocked_down" if has_node("BlastRecovery") or knockdown_left>0 else "getting_up" if get_up_left>0 else "staggered" if stagger_left>0 else "stunned"
   return
  if crossing_obstacle() and crawl_over_prop(dt): return
  velocity.y = maxf(-30,velocity.y-18*dt)

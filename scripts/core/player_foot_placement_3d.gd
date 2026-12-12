@@ -13,6 +13,13 @@ var start_yaw := 0.0
 var finish_yaw := 0.0
 var start_normal := Vector3.UP
 var run_turn := false # set by the model while a running body turns to a new side
+func clear_contacts() -> void:
+ weight = 0.0
+ anchors.clear()
+ yaws.clear()
+ normals.clear()
+ moving = -1
+
 func limit_yaw(value: float) -> float:
  if anchors.is_empty(): return value
  for i in 2:

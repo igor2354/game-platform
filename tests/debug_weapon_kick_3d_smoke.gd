@@ -68,10 +68,15 @@ func run() -> void:
 	check(not is_instance_valid(props.grabbed),"first tap waits for the double-tap window")
 	player.shown_face = 1.0
 	press(KEY_G)
-	await frames(13)
+	await frames(12)
 	check(player.visual_mode=="kick" and not is_instance_valid(props.grabbed),"double G plays a kick without grabbing")
+	check(absf(barrel.position.x-barrel_x)<.025,"kick has no impulse during the authored preparation")
+	await frames(ceili(props.KICK_CONTACT*60.0)+3-12)
 	check(barrel.position.x>barrel_x+.025 and barrel.fuse<0.0 and barrel.durability==barrel_hp and barrel.bullet_hits==0,"kick moves explosive barrel without priming or damaging it (side %s, dx %.3f)" % [props.kick_facing,barrel.position.x-barrel_x])
-	await frames(29)
+	var kick_toe: Vector3 = player.model._joint("r_toes")
+	var support_toe: Vector3 = player.model._joint("l_toes")
+	check(kick_toe.z>.75 and kick_toe.y>support_toe.y+.3,"authored kick extends the right boot while the left remains the support")
+	await frames(ceili((props.KICK_SECONDS-props.KICK_CONTACT)*60.0)+8)
 	barrel.queue_free()
 	await frames(2)
 	var grab_crate = props.spawn_prop(0,Vector3(-2.20,.32,0))
@@ -87,6 +92,7 @@ func run() -> void:
 	check(not is_instance_valid(props.grabbed) and props.kick_left<=0.0,"release alone does not kick or grab again")
 
 	var zombie = stage.combat.enemies[0]
+	player.tuning.kick_3d_knockdown_chance = 1.0
 	zombie.position = Vector3(-2.18,.012,0)
 	zombie.test_frozen = false
 	var old_hp: float = zombie.health
@@ -95,8 +101,9 @@ func run() -> void:
 	await frames(4)
 	player.shown_face = 1.0
 	press(KEY_G)
-	await frames(12)
+	await frames(ceili(props.KICK_CONTACT*60.0)+2)
 	check(zombie.knockdown_left>0.0 and zombie.knockback.x>0.0 and zombie.health==old_hp,"kick physically knocks back a live zombie (side %s, knockdown %.2f)" % [props.kick_facing,zombie.knockdown_left])
+	await frames(ceili((props.KICK_SECONDS-props.KICK_CONTACT)*60.0)+4)
 
 	zombie.reset()
 	zombie.position = Vector3(47.8,.012,0)

@@ -1,5 +1,10 @@
 extends Node3D
 const TRAVERSAL_POSE = preload("res://scripts/core/player_traversal_pose_3d.gd")
+const MANTLE_CLIP = preload("res://scripts/core/player_mantle_clip_3d.gd")
+var mantle_clip = MANTLE_CLIP.new()
+var run_jump_clip = preload("res://scripts/core/player_run_jump_clip_3d.gd").new()
+var kick_clip = preload("res://scripts/core/player_kick_clip_3d.gd").new()
+var crouch_clip = preload("res://scripts/core/player_crouch_clip_3d.gd").new()
 const ASSET = preload("res://resources/core/sofia_3d/Sofia.glb")
 const UNITS_PER_METER := 63.42 / 1.61
 const SIDES := {"Near":"r_", "Far":"l_"}
@@ -26,7 +31,9 @@ var grenade_blend := 0.0
 var transition_left := 0.0
 var weight_lean := 0.0
 var last_horizontal_velocity := 0.0
-var last_fall_speed := 0.0
+var landing_seen := 0
+var landing_elapsed := .25
+var landing_depth := 0.0
 var landing_compression := 0.0
 var stair_grade := 0.0
 var stair_pose_grade := 0.0
@@ -51,6 +58,10 @@ func _ready() -> void:
  model.position -= to_local(rig.global_position)
  for i in rig.get_bone_count(): indices[rig.get_bone_name(i)] = i
  model.position.y -= rig.get_bone_global_rest(indices.r_foot).origin.y
+ mantle_clip.bind(self)
+ run_jump_clip.bind(self)
+ kick_clip.bind(self)
+ crouch_clip.bind(self)
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
@@ -166,28 +177,32 @@ func burst_points(points: Dictionary, mode: String, phase: float) -> void:
 
 func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if death_ragdoll.active: return
- var traversing: bool = mode in ["ledge_hang","mantle","vault"] and get_parent() is CharacterBody3D and get_parent().parkour.active
+ var traversing: bool = mode in ["ledge_jump","ledge_hang","mantle","vault"] and get_parent() is CharacterBody3D and get_parent().parkour.active
+ var authored_mantle := (traversing or mode=="jump") and get_parent() is CharacterBody3D and mantle_clip.can_play(get_parent(),mode)
+ mantle_clip.begin_frame(self,authored_mantle,delta)
  var on_stairs := mode in ["stairs", "stairs_idle"]
  var burst := mode in BURST_MODES
  var actor: Node = get_parent()
+ if actor is CharacterBody3D: crouch_clip.update(mode,delta)
+ if actor is CharacterBody3D: run_jump_clip.update(actor,mode,phase,delta,authored_mantle)
+ var authored_run_jump: bool = run_jump_clip.weight>0.0
+ var authored_stg: bool = authored_run_jump and run_jump_clip.uses_authored_weapon(self)
  if delta > 0 and actor is CharacterBody3D:
   var body := actor as CharacterBody3D
   var acceleration: float = (body.velocity.x-last_horizontal_velocity)/delta
   var wanted_lean := clampf(-acceleration*.006,-.06,.06) if body.is_on_floor() and mode in ["idle","walk","run","sprint"] else 0.0
   weight_lean = move_toward(weight_lean,wanted_lean,delta*1.3)
   last_horizontal_velocity = body.velocity.x
-  if mode == "jump": last_fall_speed = maxf(last_fall_speed,-body.velocity.y)
-  elif last_mode == "jump" and body.is_on_floor():
-   landing_compression = clampf(last_fall_speed*.01,.015,.055)
-   last_fall_speed = 0.0
-  landing_compression = move_toward(landing_compression,0.0,delta*.35)
+  update_landing(body,mode,delta)
  if delta>0:
   recoil_speed += (-160*recoil_body-22*recoil_speed)*minf(delta,.04)
   recoil_body = clampf(recoil_body+recoil_speed*minf(delta,.04),0,.015)
   if recoil_body<=0 and recoil_speed<0: recoil_speed=0
  if mode in ["run","sprint"] and get_parent() is CharacterBody3D and absf(get_parent().velocity.x)>.05 and (mode=="sprint" or (not weapon_pose.is_empty() and absf(weapon_pose.combat.aim_direction.y)>.65)): face = signf(get_parent().velocity.x)
+ if authored_run_jump and (weapon_pose.is_empty() or authored_stg) and absf(actor.velocity.x)>.15:
+  face = signf(actor.velocity.x)
  var yaw := PI/2 if face > 0 else -PI/2
- if not weapon_pose.is_empty() and mode not in ["run","sprint","kick"] and not on_stairs and not burst and not traversing:
+ if not weapon_pose.is_empty() and mode not in ["run","sprint","kick"] and not on_stairs and not burst and not traversing and not authored_mantle and not authored_stg:
   var aim: Vector3 = weapon_pose.combat.aim_direction
   var vertical := 0.0 if weapon_pose.combat.inspection.active() else smoothstep(.68,.98,absf(aim.y))
   yaw = lerp_angle(yaw,0.0 if aim.y<0 else PI,vertical)
@@ -209,6 +224,18 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if mode != last_mode:
   transition_left = .065 if burst else TRANSITION_TIME
   last_mode = mode
+ if authored_mantle:
+  flight_lift = 0.0
+  stair_pose_grade = 0.0
+  update_slope(actor,mode,delta)
+  rig.reset_bone_poses()
+  mantle_clip.sample(self,actor,mode,phase)
+  finish_pose(delta,mantle_clip.weight>=1.0)
+  mantle_clip.place(self,actor,mode)
+  feet.solve(self,mode,delta)
+  run_foot_lock(false)
+  slope_foot_lock(false,mode,delta)
+  return
  if mode == "crouch_walk": phase = fposmod(-phase,1.0)
  flight_lift = 0
  if mode in ["run","sprint"]:
@@ -250,7 +277,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var source: Dictionary = points.duplicate(true)
  for key in points:
   if not key.ends_with("FootAxis"): points[key] = anchor+(points[key]-origin)*ratio
- points.Pelvis.y += landing_compression*UNITS_PER_METER
+
  var torso: Vector2 = (source.Neck-source.Pelvis).normalized()
  if mode in ["run","sprint"]: torso = run_torso(phase,neutral,mode=="sprint")
  if mode in ["idle","walk","run","sprint"]: torso = torso.rotated(weight_lean)
@@ -293,30 +320,40 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
   points.NearElbow += Vector2(7,-8)*finish
   points.NearWrist += Vector2(12,-11)*finish
   points.FarWrist += Vector2(-4,-4)*finish
- if mode=="kick":
-  var extend := smoothstep(.08,.34,phase)*(1.0-smoothstep(.43,.86,phase))
-  var chamber := sin(clampf(phase/.37,0.0,1.0)*PI)
-  points.NearKnee += Vector2(10,-10)*extend+Vector2(7,-13)*chamber
-  points.NearAnkle += Vector2(23,-17)*extend+Vector2(2,-7)*chamber
-  points.Neck += Vector2(-3,0)*extend
  last_points = {}
  apply_points(points)
+ if mode=="kick": kick_clip.apply_pose(self,phase)
  if mode == "climb": climb_fingers()
- if mode == "jump" or traversing: TRAVERSAL_POSE.shape_legs(self,mode,phase)
+ var vaulting := traversing and mode=="vault"
+ if (mode == "jump" and not authored_run_jump) or vaulting: TRAVERSAL_POSE.shape_legs(self,mode,phase)
  if mode in ["run","sprint"]: run_arms(phase,mode=="sprint")
- elif mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode)
- if not weapon_pose.is_empty() and mode!="kick":
-  preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,mode)
- finish_pose(delta)
- if mode == "jump" or traversing: TRAVERSAL_POSE.align_body(self,mode,phase)
- if traversing: TRAVERSAL_POSE.contact(self,mode,phase,actor)
+ elif mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode,phase)
+ if authored_run_jump: run_jump_clip.apply_pose(self,actor.run_jump_motion==1)
+ var authored_crouch: bool = crouch_clip.weight>0.0 and not authored_run_jump
+ if authored_crouch: crouch_clip.apply_pose(self)
+ if not weapon_pose.is_empty() and mode!="kick" and not authored_stg:
+  # Keep the authored lower-body placement during the standing transition.
+  preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,"crouch" if authored_crouch and mode=="idle" else mode)
+ finish_pose(delta,mode=="kick")
+ if (mode == "jump" and not authored_run_jump and (not actor is CharacterBody3D or not actor.is_on_floor())) or vaulting:
+  TRAVERSAL_POSE.align_body(self,mode,phase)
+ if vaulting: TRAVERSAL_POSE.vault_contact(self,phase,actor)
+ mantle_clip.release_offset(self)
  var slope_gait := walking_slope(actor,mode)
- feet.solve(self,mode,delta,slope_gait)
- run_foot_lock(not slope_gait and mode in ["run","sprint"] and feet.weight <= 0 and transition_left <= 0)
+ if authored_crouch and mode in ["idle","crouch"] and slope_pose_grade.length_squared()<SLOPE_EPSILON*SLOPE_EPSILON:
+  feet.clear_contacts()
+ else:
+  feet.solve(self,mode,0.0 if mode=="kick" else delta,slope_gait)
+ run_foot_lock(not authored_run_jump and not slope_gait and mode in ["run","sprint"] and feet.weight <= 0 and transition_left <= 0)
  slope_foot_lock(slope_gait,mode,delta)
+ if landing_compression>.001 and not slope_gait and not authored_run_jump: TRAVERSAL_POSE.absorb_landing(self,landing_compression)
+ if authored_stg:
+  run_jump_clip.place_weapon(self)
+  grenade_hands(delta)
+  return
  if not weapon_pose.is_empty():
   preload("res://scripts/core/player_weapon_pose_3d.gd").mount(self,mode,delta)
- if weapon_grips.size()==2:
+ if weapon_grips.size()==2 and (mode!="kick" or not weapon_pose.is_empty()):
   for side: String in SIDES:
    var prefix: String = SIDES[side]
    if not weapon_pose.is_empty():
@@ -351,6 +388,9 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if not weapon_pose.is_empty():
   preload("res://scripts/core/player_weapon_pose_3d.gd").hands(self)
   for i in rig.get_bone_count(): rendered_pose[i] = rig.get_bone_pose(i)
+ elif actor is CharacterBody3D and (authored_crouch or mode in ["crouch","crouch_walk"]):
+  var combat = actor.get_parent().get("combat")
+  if is_instance_valid(combat): combat.place_crouched_holster(self,1.0 if mode in ["crouch","crouch_walk"] else crouch_clip.weight)
  grenade_hands(delta)
 
 func grenade_hands(dt: float) -> void:
@@ -402,14 +442,16 @@ func atlas_arms(phase: float,sprint_cycle := false) -> void:
   _aim(prefix+"hand",prefix+"hand_anchor",_target(lower,0))
 
 
-func free_arms(mode: String) -> void:
+func free_arms(mode: String, phase: float) -> void:
  for side: String in SIDES:
   var prefix: String = SIDES[side]
   var upper := Vector2(-.08,1)
   var lower := Vector2(.12,1)
   if mode == "jump":
-   upper = Vector2(-.45,.9) if side == "Near" else Vector2(.3,1)
-   lower = Vector2(.8,.45) if side == "Near" else Vector2(.85,-.1)
+   var swing := sin(PI*clampf(phase,0.0,1.0))
+   var counter := -.48 if side=="Near" else .45
+   upper = Vector2(counter*swing,.95)
+   lower = Vector2(.28+.55*swing,.80-.70*swing)
   _aim(prefix+"upperarm",prefix+"forearm",_target(upper,0))
   _aim(prefix+"forearm",prefix+"hand",_target(lower,0))
   _aim(prefix+"hand",prefix+"hand_anchor",_target(lower,0))
@@ -503,18 +545,34 @@ func slope_foot_lock(active: bool, mode: String, delta: float) -> void:
   if planted: slope_locks[i] = lock
 
 
-func finish_pose(delta: float) -> void:
+func clear_landing(sequence: int) -> void:
+ landing_seen = sequence
+ landing_elapsed = .25
+ landing_compression = 0.0
+
+func update_landing(body: CharacterBody3D, mode: String, delta: float) -> void:
+ if not body.is_on_floor() or mode not in ["jump","idle","walk","run","sprint","crouch","crouch_walk"]:
+  clear_landing(body.landing_sequence)
+  return
+ if landing_seen!=body.landing_sequence:
+  landing_seen = body.landing_sequence
+  landing_depth = clampf(body.landing_speed*.022,.028,.13)
+  landing_elapsed = 0.0
+ landing_elapsed = minf(.25,landing_elapsed+delta)
+ landing_compression = landing_depth*smoothstep(0.0,.052,landing_elapsed)*(1.0-smoothstep(.058,.24,landing_elapsed))
+
+func finish_pose(delta: float, use_sample_directly := false) -> void:
  # Blend local rotations/translations, preserving inherited bone lengths.
  var weight := 1.0
  if pose_initialized and delta>0:
   weight = minf(1.0,delta/maxf(delta,transition_left)) if transition_left>0 else 1-exp(-delta/.025)
   # Ladder contacts are world-anchored targets; extra lag would slide them.
-  if last_mode == "climb" and transition_left <= 0: weight = 1.0
+  if use_sample_directly or (last_mode == "climb" and transition_left <= 0): weight = 1.0
  var next: Array[Transform3D] = []
  for i in rig.get_bone_count():
   var target := rig.get_bone_pose(i)
   if pose_initialized and delta>0: target = rendered_pose[i].interpolate_with(target,weight)
-  if pose_initialized and delta>0 and i in [indices.r_shin,indices.l_shin]:
+  if pose_initialized and delta>0 and not use_sample_directly and i in [indices.r_shin,indices.l_shin]:
    var previous_rotation := rendered_pose[i].basis.orthonormalized().get_rotation_quaternion()
    var next_rotation := target.basis.orthonormalized().get_rotation_quaternion()
    var turn := previous_rotation.angle_to(next_rotation)

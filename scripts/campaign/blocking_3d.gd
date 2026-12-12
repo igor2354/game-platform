@@ -104,8 +104,8 @@ func restore_checkpoint(state: Dictionary) -> void:
   var values := _weapon_values(id,slot.get("values"))
   var capacity: int = values.get("magazine_capacity",CATALOG.WEAPONS[CATALOG.index_for(id)].values.magazine_capacity)
   combat.loadout.states[id] = {"mag":clampi(_checkpoint_number(slot,"mag",0),0,capacity),"reserve":clampi(_checkpoint_number(slot,"reserve",0),0,10000),"cooldown":0.0,"values":values}
- player.posture(state.get("crouched",false)==true)
  player.global_position = position_3d+Vector3.UP*.015
+ player.restore_crouch(state.get("crouched",false)==true)
  player.velocity = Vector3.ZERO
  player.set_current_health(clampf(_checkpoint_number(state,"health",player.maximum_health()),1,player.maximum_health()))
  player.grenades.count = clampi(_checkpoint_number(state,"grenades",0),0,100)

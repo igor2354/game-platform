@@ -249,7 +249,7 @@ func _refresh_control_labels() -> void:
 	control_labels.grab = CONTROLS.caption("core_grab")
 	control_labels.lift = CONTROLS.caption("core_lift")
 	control_labels.kick = CONTROLS.caption("core_kick") if CONTROLS.has_binding("core_kick") else "%s дважды" % control_labels.grab
-	control_labels.help = "%s движение · %s присед · %s подкат · %s ракурс · %s переход · %s старт" % [
+	control_labels.help = "%s движение · %s присесть/встать · %s подкат · %s ракурс · %s переход · %s старт" % [
 		control_labels.move,CONTROLS.caption("core_crouch"),CONTROLS.caption("core_slide") if CONTROLS.has_binding("core_slide") else CONTROLS.caption("core_crouch"),CONTROLS.caption("core_camera_view"),CONTROLS.caption("core_interact"),CONTROLS.caption("core_reset")]
 	map_button.text = "Карта уровня · %s" % CONTROLS.caption("core_map")
 

@@ -10,6 +10,9 @@ var facing := -1.0
 var is_zombie := false
 var stun_left := 0.0
 var knockdown_left := 0.0
+var stagger_left := 0.0
+var get_up_left := 0.0
+const GET_UP_SECONDS := 1.15
 var knockback := Vector3.ZERO
 var home := Vector3.ZERO
 var collision_shape: CollisionShape3D
@@ -66,8 +69,8 @@ func release_overlapping_players() -> void:
 
 func refresh() -> void:
  if is_instance_valid(collision_shape):
-  collision_shape.rotation.z = PI/2 if knockdown_left>0 else 0.0
-  collision_shape.position.y = .3 if knockdown_left>0 else .9
+  collision_shape.rotation.z = PI/2 if is_prone() else 0.0
+  collision_shape.position.y = .3 if is_prone() else .9
   body_visual.rotation.z = collision_shape.rotation.z
   body_visual.position.y = collision_shape.position.y
  label.text = "МИШЕНЬ · %d HP" % health if health>0 else "ПОРАЖЕНА · F7 восстановить"
@@ -88,7 +91,10 @@ func reset() -> void:
  health = maximum_health()
  stun_left = 0
  knockdown_left = 0
+ stagger_left = 0
+ get_up_left = 0
  knockback = Vector3.ZERO
+ if has_node("ZombieVisual"): get_node("ZombieVisual").cancel_recovery()
  position = home
  refresh()
  release_overlapping_players()
@@ -100,12 +106,38 @@ func take_slide_hit(damage: float,_direction: Vector3,_origin: Vector3) -> bool:
  health = maxf(0,health-damage)
  refresh()
  return health<=0
-func is_prone() -> bool: return knockdown_left>0
+func is_prone() -> bool: return knockdown_left>0 or get_up_left>0
 func knock_down(duration: float,impulse: Vector3) -> void:
  if health<=0: return
+ get_up_left = 0.0
+ stagger_left = 0.0
  knockdown_left = maxf(knockdown_left,duration)
  knockback = impulse
+ if has_node("ZombieVisual"): get_node("ZombieVisual").cancel_recovery()
  refresh()
+func stagger(duration: float,impulse: Vector3) -> void:
+ if health<=0: return
+ stagger_left = maxf(stagger_left,duration)
+ knockback = impulse
+
+func begin_get_up() -> void:
+ knockdown_left = 0.0
+ stagger_left = 0.0
+ knockback = Vector3.ZERO
+ get_up_left = GET_UP_SECONDS
+ refresh()
+
+func can_get_up() -> bool:
+ if has_method("crawling") and call("crawling"): return true
+ var capsule := CapsuleShape3D.new()
+ capsule.radius = .295
+ capsule.height = 1.8
+ var params := PhysicsShapeQueryParameters3D.new()
+ params.shape = capsule
+ params.transform.origin = global_position+Vector3.UP*.915
+ params.collision_mask = 1|2|8
+ params.exclude = [get_rid()]
+ return get_world_3d().direct_space_state.intersect_shape(params,1).is_empty()
 func apply_dash_stun() -> bool:
  if health<=0: return false
  stun_left = maxf(stun_left,1.5)
@@ -113,19 +145,26 @@ func apply_dash_stun() -> bool:
 func tick_disability(dt: float) -> bool:
  if has_node("BlastRecovery"): return true
  if health<=0: return true
- var disabled := stun_left>0 or knockdown_left>0
+ var disabled := stun_left>0 or is_prone() or stagger_left>0
  var was_prone := knockdown_left>0
+ var was_getting_up := get_up_left>0
+ var pushed := knockdown_left>0 or stagger_left>0
  stun_left = maxf(0,stun_left-dt)
+ stagger_left = maxf(0,stagger_left-dt)
  knockdown_left = maxf(0,knockdown_left-dt)
  if was_prone and knockdown_left<=0:
-  refresh()
-  release_overlapping_players()
+  begin_get_up()
+ elif was_getting_up and can_get_up():
+  get_up_left = maxf(0,get_up_left-dt)
+  if get_up_left<=0:
+   refresh()
+   release_overlapping_players()
  if disabled:
-  velocity.x = knockback.x if knockdown_left>0 else 0.0
+  velocity.x = knockback.x if pushed else 0.0
   velocity.y = maxf(-30,velocity.y-18*dt)
   advance_motion()
   knockback.x = move_toward(knockback.x,0,2*dt)
-  label.text = "СБИТ · %.1f" % knockdown_left if knockdown_left>0 else "ОГЛУШЁН · %.1f" % stun_left
+  label.text = "СБИТ · %.1f" % knockdown_left if knockdown_left>0 else "ВСТАЁТ" if get_up_left>0 else "ШАТАЕТСЯ" if stagger_left>0 else "ОГЛУШЁН · %.1f" % stun_left
  elif health>0: refresh()
  return disabled
 func _physics_process(dt: float) -> void:

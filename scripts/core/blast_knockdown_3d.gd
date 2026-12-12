@@ -85,11 +85,15 @@ func _physics_process(dt):
    m.rendered_pose[root_index]=pose
   m.transition_left=.18
   actor.get_up_left=actor.GET_UP_SECONDS
+ elif actor.has_method("begin_get_up") and actor.has_node("ZombieVisual"):
+  actor.get_node("ZombieVisual").capture_blast_recovery(destination)
  ragdoll.stop()
  actor.global_position=destination
  if "model" in actor: actor.posture(false)
  actor.velocity=Vector3.ZERO
  actor.collision_layer=saved_layer
  actor.collision_mask=saved_mask
- if prone: actor.refresh()
+ if actor.has_method("begin_get_up") and not "model" in actor:
+  actor.begin_get_up()
+ elif prone: actor.refresh()
  queue_free()

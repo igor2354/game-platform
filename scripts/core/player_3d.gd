@@ -16,6 +16,9 @@ var mode := "idle"
 var phase := 0.0
 var visual_mode := "idle"
 var visual_phase := 0.0
+var landing_sequence := 0
+var landing_speed := 0.0
+var run_jump_motion := 0 # 1 in flight, 2 in landing recovery
 var get_up_left := 0.0
 const GET_UP_SECONDS := .58
 var shown_face := 1.0
@@ -41,6 +44,7 @@ var ladder_lock := 0.0
 var ladder := Rect2()
 var climbing := false
 var crouching := false
+var crouch_requested := false
 var crouch_held := false
 var slide_held := false
 var dash_held := false
@@ -94,6 +98,9 @@ func clear_at(feet: Vector3, h := 1.75, mask := 1) -> bool:
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
 func relocate(feet: Vector3, short: bool) -> void:
+	run_jump_motion = 0
+	model.clear_landing(landing_sequence)
+	model.mantle_clip.reset()
 	stairs_3d.clear(self)
 	traversal.clear()
 	parkour.cancel(false)
@@ -106,7 +113,17 @@ func relocate(feet: Vector3, short: bool) -> void:
 	ground_acceleration = 0
 	velocity = Vector3.ZERO
 	global_position = feet
-	posture(short)
+	restore_crouch(short)
+
+func restore_crouch(short: bool) -> void:
+	# Restore the latch together with the physical posture (checkpoint/teleport).
+	crouch_requested = short and tuning.crouch_enabled
+	crouch_held = Input.is_action_pressed("core_crouch")
+	posture(crouch_requested)
+	model.crouch_clip.reset(crouching)
+	mode = "crouch" if crouching else "idle"
+	visual_mode = mode
+	visual_phase = 0.0
 
 func posture(short: bool) -> void:
 	var target := value("slide_height") if slide_left > 0 else value("crouch_height") if short else height
@@ -146,7 +163,9 @@ func apply_feature_settings() -> void:
 	if not tuning.ladder_enabled:
 		climbing = false
 		traversal.clear()
-	if not tuning.crouch_enabled and slide_left<=0: posture(false)
+	if not tuning.crouch_enabled:
+		crouch_requested = false
+		if slide_left<=0: posture(false)
 
 func set_current_health(value: float) -> void:
 	if not is_finite(value): return
@@ -164,6 +183,9 @@ func set_current_health(value: float) -> void:
 		collision_mask = 0
 
 func reset() -> void:
+	run_jump_motion = 0
+	model.clear_landing(landing_sequence)
+	model.mantle_clip.reset()
 	get_up_left = 0.0
 	stairs_3d.clear(self)
 	if get_parent() and get_parent().has_method("reset_bullet_time"): get_parent().reset_bullet_time()
@@ -185,7 +207,7 @@ func reset() -> void:
 	ground_acceleration = 0
 	reserve = 1
 	exhausted = false
-	posture(false)
+	restore_crouch(false)
 
 func ray(a: Vector3,b: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,1,[get_rid()]))
@@ -199,6 +221,9 @@ func advance_motion() -> void:
 	velocity /= motion_time_factor
 
 func _physics_process(dt: float) -> void:
+	var crouch_down := Input.is_action_pressed("core_crouch")
+	var crouch_pressed := crouch_down and not crouch_held
+	crouch_held = crouch_down
 	var manager = get_parent().get("bullet_time")
 	motion_time_factor = manager.actor_factor(true) if is_instance_valid(manager) else 1.0
 	dt *= motion_time_factor
@@ -238,9 +263,15 @@ func _physics_process(dt: float) -> void:
 	var vertical := Input.get_axis("core_down","core_up")
 	var props = get_parent().get("props_3d")
 	if is_instance_valid(props) and props.kick_left>0.0:
+		var kick_phase_before: float = 1.0-props.kick_left/props.KICK_SECONDS
 		props.tick_kick(dt)
 		if props.kick_left>0.0:
 			velocity = Vector3.DOWN*.5
+			var kick_phase_after: float = 1.0-props.kick_left/props.KICK_SECONDS
+			var step_distance: float = props.KICK_CLIP.recovery_step(kick_phase_after)-props.KICK_CLIP.recovery_step(kick_phase_before)
+			var step_motion: Vector3 = Vector3.RIGHT*props.kick_facing*step_distance
+			if dt>0.0 and not test_move(global_transform,step_motion):
+				velocity.x = step_motion.x/dt
 			ground_speed = 0.0
 			ground_acceleration = 0.0
 			advance_motion()
@@ -259,15 +290,21 @@ func _physics_process(dt: float) -> void:
 	buffer = maxf(0,buffer-dt)
 	coyote = maxf(0,coyote-dt)
 	if grounded:
+		if not parkour.active: parkour.clear_running_jump()
 		coyote = tuning.coyote_time
 		air_dash_used = false
 	if Input.is_action_just_pressed("core_jump"): buffer = maxf(dt,tuning.jump_buffer_time)
-	if axis != 0: facing = signf(axis)
+	if axis != 0:
+		facing = signf(axis)
+		if not parkour.active and parkour.running_target.is_finite() and facing!=parkour.running_direction:
+			parkour.clear_running_jump()
 	if Input.is_action_just_pressed("core_reset"): reset()
 	parkour.cooldown = maxf(0,parkour.cooldown-dt)
 	if parkour.active:
 		parkour.tick(dt,held,Input.is_action_just_pressed("core_crouch"),true)
 		mode = parkour.stage if parkour.active else ("idle" if is_on_floor() else "jump")
+		if not parkour.active and is_on_floor() and parkour.kind=="vault" and parkour.waypoint==3:
+			record_landing(3.0)
 	elif not traversal.is_empty():
 		var destination := traversal[0]
 		velocity = (destination-position).limit_length(traversal_speed*dt)/dt
@@ -296,7 +333,7 @@ func _physics_process(dt: float) -> void:
 						velocity = Vector3.ZERO
 						break
 		if climbing: climb(axis,vertical,dt)
-		else: locomotion(axis,held,grounded,dt)
+		else: locomotion(axis,held,grounded,dt,crouch_pressed)
 	if position.y < -3.56 and not "map_id" in geometry: reset()
 	position.z = 0
 	var vertical_aim: bool = not model.weapon_pose.is_empty() and absf(model.weapon_pose.combat.aim_direction.y)>.65
@@ -331,6 +368,9 @@ func _physics_process(dt: float) -> void:
 	if mode == "slide": visual_phase = clampf(1-slide_left/tuning.slide_duration,0,.999)
 	if parkour.active: visual_phase = parkour.progress
 
+func reaching_ledge() -> bool:
+	return visual_mode=="jump" and parkour.running_target.is_finite()
+
 func _process(dt: float) -> void:
 	if "paused" in get_parent() and get_parent().paused: return
 	# The stage refreshes render_offset first; the visual is drawn between the
@@ -345,8 +385,10 @@ func _process(dt: float) -> void:
 		"slide": visual_face = dash_direction
 		"kick": visual_face = get_parent().props_3d.kick_facing
 		"stairs", "stairs_idle": visual_face = stairs_3d.visual_face
-		"ledge_hang", "mantle", "vault":
+		"ledge_jump", "ledge_hang", "mantle", "vault":
 			if parkour.active: visual_face = parkour.direction
+		"jump":
+			if parkour.running_target.is_finite(): visual_face = parkour.running_direction
 	model.animate(visual_mode,shown_phase,visual_face,dt)
 
 # Physics runs at 60 Hz while the screen may draw 100-120 frames: without this
@@ -363,13 +405,15 @@ func tangent() -> Vector3:
 	var normal := get_floor_normal()
 	return Vector3(normal.y,-normal.x,0).normalized() if is_on_floor() else Vector3.RIGHT
 
-func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
-	walking = tuning.walk_enabled and Input.is_action_pressed("core_walk") and not crouching
-	sprinting = tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and axis != 0 and not walking and not crouching and not exhausted and not weapon_busy
-	var short := tuning.crouch_enabled and Input.is_action_pressed("core_crouch")
+func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: bool) -> void:
+	var walk_requested := tuning.walk_enabled and Input.is_action_pressed("core_walk")
+	var sprint_requested := tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and axis != 0 and not walk_requested and not exhausted and not weapon_busy
+	walking = walk_requested and not crouching
+	sprinting = sprint_requested and not crouching
+	if not tuning.crouch_enabled: crouch_requested = false
 	var assigned_slide := preload("res://scripts/ui/control_bindings.gd").has_binding("core_slide")
 	var slide_down := assigned_slide and Input.is_action_pressed("core_slide")
-	var slide_pressed := slide_down and not slide_held if assigned_slide else short and not crouch_held
+	var slide_pressed := slide_down and not slide_held if assigned_slide else tuning.crouch_enabled and crouch_pressed
 	slide_held = slide_down
 	var can_slide: bool = slide_pressed and sprinting and grounded and tuning.slide_enabled and slide_lock<=0 and dash_left<=0 and not (grenades and grenades.busy())
 	if can_slide:
@@ -377,13 +421,23 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 		var reachable := value("sprint_speed") * slope * weapon_movement_multiplier
 		can_slide = absf(ground_speed) >= minf(value("slide_min_speed"),reachable*.88)
 	if can_slide:
+		crouch_requested = false
 		contacts.slide_hits.clear()
 		slide_left = tuning.slide_duration
 		slide_lock = tuning.slide_cooldown
 		slide_speed = absf(ground_speed)*tuning.slide_speed_multiplier
 		dash_direction = facing
-	crouch_held = short
-	posture((short or slide_left>0) and dash_left<=0)
+	elif crouch_pressed and tuning.crouch_enabled:
+		crouch_requested = not crouch_requested
+	# Sprint cancels the toggle only when the actor can actually stand. Under
+	# a ceiling the short capsule and authored hold remain in effect.
+	if sprint_requested and slide_left<=0 and dash_left<=0:
+		posture(false)
+		if not crouching: crouch_requested = false
+	else:
+		posture((crouch_requested or slide_left>0) and dash_left<=0)
+	walking = walk_requested and not crouching
+	sprinting = sprint_requested and not crouching
 	if not (grenades and grenades.busy()) and Input.is_action_pressed("core_dash") and not dash_held and tuning.dash_enabled and dash_lock<=0 and (grounded or (tuning.air_dash_enabled and not air_dash_used)):
 		posture(false)
 		contacts.dash_begin()
@@ -438,6 +492,9 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 			ground_speed = velocity.x
 		if not (grenades and grenades.busy()) and (parkour.try_start(axis,held) or parkour.try_sprint(axis)): return
 		if buffer>0 and (grounded or coyote>0) and tuning.jump_enabled:
+			parkour.begin_running_jump(axis)
+			var running := not sprinting and not walking and not crouching and velocity.x*axis>=value("run_speed")*.55
+			run_jump_motion = 1 if running else 0
 			posture(false)
 			velocity.y = value("jump_speed")
 			var factor := tuning.sprint_jump_multiplier if sprinting else tuning.slow_walk_jump_multiplier if walking else tuning.walk_jump_multiplier
@@ -454,12 +511,17 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	var from := position
 	var downward_speed := maxf(0.0,-velocity.y)
 	advance_motion()
-	if not grounded and is_on_floor() and tuning.fall_damage_enabled:
-		var excess := downward_speed*get_floor_normal().y-tuning.fall_damage_safe_speed
-		take_damage(minf(tuning.fall_damage_cap,maxf(0.0,excess)*tuning.fall_damage_per_speed))
-		if health<=0.0:
-			floor_snap_length = snap
-			return
+	if not grounded and is_on_floor():
+		var impact := downward_speed*get_floor_normal().y
+		if mode=="jump":
+			record_landing(impact)
+			if run_jump_motion==1: run_jump_motion = 2
+		if tuning.fall_damage_enabled:
+			var excess := impact-tuning.fall_damage_safe_speed
+			take_damage(minf(tuning.fall_damage_cap,maxf(0.0,excess)*tuning.fall_damage_per_speed))
+			if health<=0.0:
+				floor_snap_length = snap
+				return
 	if mode=="dash":
 		contacts.dash_crossing(from)
 		if is_on_wall(): dash_left = 0
@@ -487,6 +549,11 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float) -> void:
 	if grounded and mode not in ["dash","slide"]:
 		update_stamina(sprinting and absf(velocity.x)>.05,dt)
 
+func record_landing(impact: float) -> void:
+	if impact < .8: return
+	landing_speed = impact
+	landing_sequence += 1
+
 func update_stamina(consuming: bool,dt: float) -> void:
 	if consuming:
 		reserve = maxf(0,reserve-dt/tuning.sprint_duration)
@@ -508,6 +575,7 @@ func climb(axis: float,vertical: float,dt: float) -> void:
 	if axis!=0.0 and vertical==0.0 and try_ladder_side_step(signf(axis)):
 		return
 	sprinting = tuning.ladder_sprint_enabled and tuning.sprint_enabled and not exhausted and reserve>0.0 and vertical!=0.0 and Input.is_action_pressed("core_sprint")
+	if sprinting: crouch_requested = false
 	var multiplier := tuning.ladder_sprint_multiplier if sprinting else 1.0
 	var climb_speed := value("climb_speed")*multiplier
 	var previous_y := position.y

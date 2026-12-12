@@ -1,9 +1,10 @@
 extends Node3D
 
 const PROP = preload("res://scripts/core/world_prop_3d.gd")
+const KICK_CLIP = preload("res://scripts/core/player_kick_clip_3d.gd")
 const U := 100.97598
-const KICK_SECONDS := .44
-const KICK_CONTACT := .15
+const KICK_SECONDS := KICK_CLIP.DURATION
+const KICK_CONTACT := KICK_CLIP.CONTACT_TIME
 var stage
 var leaks := {}
 var patches: Array[Dictionary] = []
@@ -22,6 +23,7 @@ var grab_on_timeout := false
 var kick_queued := false
 var kick_left := 0.0
 var kick_facing := 1.0
+var kick_hit := false
 var fixture_reset_steps := 0
 var fuel_time := 0.0
 var puddle_mesh := CylinderMesh.new()
@@ -44,6 +46,7 @@ func _ready() -> void:
 func reset(immediate := false) -> void:
 	cancel_grab_key()
 	kick_left = 0.0
+	kick_hit = false
 	if is_instance_valid(grabbed): set_grab_collision_exception(false)
 	grabbed = null
 	carrying = false
@@ -162,6 +165,7 @@ func handle_grab_key(lift: bool) -> void:
 		if not grab_on_timeout: queue_grab(false)
 
 func queue_kick() -> void:
+	if kick_left>0.0 or kick_queued: return
 	grab_key_left = 0.0
 	kick_facing = stage.player.shown_face
 	kick_queued = true
@@ -183,30 +187,41 @@ func tick_kick(dt: float) -> void:
 		return
 	var elapsed_before := KICK_SECONDS-kick_left
 	kick_left = maxf(0.0,kick_left-dt)
-	if elapsed_before<KICK_CONTACT and KICK_SECONDS-kick_left>=KICK_CONTACT:
-		kick_contact()
+	var elapsed := KICK_SECONDS-kick_left
+	if not kick_hit and elapsed>=KICK_CLIP.ACTIVE_START_TIME and elapsed_before<=KICK_CLIP.ACTIVE_END_TIME:
+		var sample := minf(elapsed,KICK_CLIP.ACTIVE_END_TIME)
+		kick_hit = kick_contact(sample)
 
-func kick_contact() -> void:
+func kick_contact(elapsed := KICK_CONTACT) -> bool:
 	var player = stage.player
-	var reach: float = player.tuning.kick_3d_reach
+	# The configured reach is measured outward from the player's capsule.
+	# Grow the reach along the actual extension; the follow-through can
+	# catch an approaching zombie between physics frames.
+	var extension := smoothstep(KICK_CLIP.ACTIVE_START_TIME,KICK_CONTACT,elapsed)
+	var reach: float = player.radius+player.tuning.kick_3d_reach*lerpf(.72,1.0,extension)
 	var direction := Vector3.RIGHT*kick_facing
 	var space := get_world_3d().direct_space_state
 	var hit := {}
 	var distance := INF
-	for height in [.34,.58]:
+	for height in [.22,.43,.65,.85,1.05,1.20]:
 		var origin: Vector3 = player.global_position+Vector3.UP*height
-		var probe := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin,origin+direction*reach,1|4|8,[player.get_rid()]))
+		var query := PhysicsRayQueryParameters3D.create(origin,origin+direction*reach,1|4|8,[player.get_rid()])
+		query.hit_from_inside = true
+		var probe := space.intersect_ray(query)
 		if not probe.is_empty() and origin.distance_squared_to(probe.position)<distance:
 			hit = probe
 			distance = origin.distance_squared_to(probe.position)
-	if hit.is_empty(): return
+	if hit.is_empty(): return false
 	var body = hit.collider
 	var speed: float = player.tuning.kick_3d_push_speed
 	if body is PROP and not body.freeze and not body.finish_pending and body.world_interactable():
+		if elapsed<KICK_CONTACT: return false
 		# Use the rigid-body impulse only. Barrel damage and ignition stay on their own paths.
 		body.apply_central_impulse(direction*minf(body.mass*speed,24.0))
+		return true
 	elif body is CharacterBody3D and body.has_method("receive_kick"):
-		body.receive_kick(direction*speed)
+		return body.receive_kick(direction*speed,player.tuning.kick_3d_knockdown_chance,player.tuning.kick_3d_stagger_duration,player.tuning.kick_3d_knockdown_duration)
+	return false
 
 func toggle_grab(lift := false) -> void:
 	if is_instance_valid(grabbed):
@@ -406,6 +421,7 @@ func _physics_process(dt: float) -> void:
 			release_grab()
 		if can_kick() and kick_left<=0.0:
 			kick_left = KICK_SECONDS
+			kick_hit = false
 	if grab_key_left>0.0:
 		grab_key_left = maxf(0.0,grab_key_left-dt)
 		if grab_key_left<=0.0 and grab_on_timeout: queue_grab(false)

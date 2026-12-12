@@ -52,7 +52,7 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
   var progress: float = 1-c.gun.reload_left/c.gun.reload_duration_active
   pitch = lerpf(pitch,deg_to_rad(25),sin(progress*PI)*.7)
  elif mode=="sprint": pitch = -.25
- elif mode=="kick": pitch = -.65
+ elif mode=="kick": pitch = .12
  else: pitch = lerpf(pitch,deg_to_rad(-48),calm)
  var frame: Basis = m.global_basis.orthonormalized()
  # In low carry the longer receiver crosses the body towards the free hand.
@@ -84,7 +84,11 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
  var carry_stock := shoulder+frame*Vector3(-.075,-.015,.145)
  var stock := hip_stock.lerp(pocket,ads).lerp(carry_stock,calm)
  if c.gun.reload_left>0: stock = pocket+frame*Vector3(-.035,-.08,.08)
- if mode=="sprint": stock = carry_stock
+ if mode in ["sprint","kick"]: stock = carry_stock
+ # The revised kick leans the head forward at full extension. Keep the
+ # receiver below the face, retaining the two-hand grip.
+ if mode=="kick": stock -= frame.y*.10
+ if mode=="kick" and c.gun.weapon_id=="svt": stock -= frame.z*.08
  if c.gun.weapon_id=="m1911" and c.gun.reload_left>0:
   var cycle: float = 1.0-c.gun.reload_left/c.gun.reload_duration_active
   var working := smoothstep(0.0,.17,cycle)*(1.0-smoothstep(.86,1.0,cycle))

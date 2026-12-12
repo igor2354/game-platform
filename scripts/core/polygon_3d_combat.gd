@@ -280,7 +280,7 @@ func can_inspect_magazine() -> bool:
 	return gun.tuning.weapon_enabled and gun.tuning.magazine_enabled and gun.reload_left<=0.0 \
 		and not holstered and holster_blend<=.01 and player.health>0 and not player.model.death_ragdoll.active \
 		and player.is_on_floor() and not player.sprinting and player.visual_mode not in ["sprint","kick"] and player.dash_left<=0.0 and player.slide_left<=0.0 \
-		and not player.climbing and not player.parkour.active and player.traversal.is_empty() and player.get_up_left<=0.0 \
+		and not player.climbing and not player.parkour.active and not player.reaching_ledge() and player.traversal.is_empty() and player.get_up_left<=0.0 \
 		and not player.grenades.busy() and not is_instance_valid(stage.props_3d.grabbed) and not stage.props_3d.kick_queued and stage.props_3d.kick_left<=0.0 \
 		and not stage.campaign_controls_locked() and not stage.bullet_time_actions.finishing() and not stage.developer.developer_mode.enabled \
 		and not stage.developer.settings_dialog_open and not stage.game_hud.editing \
@@ -331,7 +331,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		for enemy in enemies: enemy.reset()
 	if event.is_action_pressed("core_fire_mode"):
 		gun.tuning.fire_mode = 1 if gun.tuning.fire_mode==0 else 0
-	if event.is_action_pressed("core_weapon_special") and not stage.paused and not stage.player.climbing and not stage.player.parkour.active and stage.player.get_up_left<=0 and not stage.player.model.death_ragdoll.active and not stage.player.grenades.busy():
+	if event.is_action_pressed("core_weapon_special") and not stage.paused and not stage.player.climbing and not stage.player.parkour.active and not stage.player.reaching_ledge() and stage.player.get_up_left<=0 and not stage.player.model.death_ragdoll.active and not stage.player.grenades.busy():
 		holstered = not holstered
 		gun.cancel_reload()
 		gun.queued_single_press = false
@@ -388,7 +388,7 @@ func _process(dt: float) -> void:
 		var carry := Vector3(stage.player.facing,-.25,0).normalized()
 		pivot.position = stage.player.position+stage.player.render_offset+Vector3(stage.player.facing*.18,1.25+.025*sin(stage.player.phase*TAU*2),0)
 		set_weapon_direction(carry,stage.player.facing,dt)
-	var disabled: bool = (is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed)) or (stage.player.grenades and stage.player.grenades.busy()) or stage.player.model.death_ragdoll.active or not gun.tuning.weapon_enabled or stage.player.health<=0 or stage.player.climbing or not stage.player.traversal.is_empty() or stage.player.parkour.active or stage.player.dash_left>0 or stage.player.slide_left>0 or stage.player.get_up_left>0
+	var disabled: bool = (is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed)) or (stage.player.grenades and stage.player.grenades.busy()) or stage.player.model.death_ragdoll.active or not gun.tuning.weapon_enabled or stage.player.health<=0 or stage.player.climbing or not stage.player.traversal.is_empty() or stage.player.parkour.active or stage.player.reaching_ledge() or stage.player.dash_left>0 or stage.player.slide_left>0 or stage.player.get_up_left>0
 	disabled = disabled or stage.bullet_time_actions.finishing()
 	var traversing_burst: bool = stage.player.visual_mode in ["dash", "dash_back", "slide"]
 	var hide_weapon := disabled or traversing_burst
@@ -466,6 +466,25 @@ func _process(dt: float) -> void:
 	var trigger := Input.is_action_pressed("core_fire")
 	# Trigger scheduling runs only on physics ticks; rendering never fires.
 	readout.text = "HP %d · %s · %d / %d · %s%s\n1 основное · 2 пистолет · ЛКМ огонь · мышь направление · R перезарядка · B режим · F4 настройки · F7 мишени" % [stage.player.health,gun.weapon_id,gun.magazine,gun.reserve,"АВТО" if gun.tuning.fire_mode==0 else "ОДИНОЧНЫЙ"," · ПЕРЕЗАРЯДКА" if gun.reload_left>0 else ""]
+func place_crouched_holster(avatar: Node3D,weight: float) -> void:
+	# A deep authored kneel lowers the torso by over half a metre. The
+	# holstered prop must ride the animated backpack/hip, not the fixed
+	# standing-height root. Called after the current skeleton pose is solved.
+	if holster_blend<.99 or not pivot.visible or stage.player.grenades.busy(): return
+	var sidearm: bool = gun.weapon_id=="m1911"
+	var rig: Skeleton3D = avatar.rig
+	var index: int = avatar.indices.hip if sidearm else avatar.indices.spine1
+	var bind := rig.get_bone_global_rest(index)
+	var pose := rig.get_bone_global_pose(index)
+	var turn := pose.basis.orthonormalized()*bind.basis.orthonormalized().inverse()
+	var reference := Vector3(.22,.82,-.06) if sidearm else Vector3(-.22,1.35,-.29)
+	var anchor := rig.to_global(pose.origin+turn*(reference-bind.origin))
+	var frame := rig.global_basis.orthonormalized()*turn
+	var axis := (frame.z*.12-frame.y).normalized() if sidearm else (frame.z*.72-frame.y*.70).normalized()
+	var lateral := axis.cross(frame.x).normalized()
+	var mount := Basis(axis,lateral.cross(axis),lateral).orthonormalized()
+	pivot.global_transform = pivot.global_transform.interpolate_with(Transform3D(mount,anchor),clampf(weight,0.0,1.0))
+
 func show_shot(origin: Vector3,direction: Vector3) -> void:
 	stage.camera_fire_left = maxf(.24,stage.camera_settings.look_turn_duration)
 	action_travel = 1.0
@@ -535,7 +554,7 @@ func _physics_process(dt: float) -> void:
 		if not stage.player.model.weapon_pose.is_empty():
 			preload("res://scripts/core/player_weapon_pose_3d.gd").mount(stage.player.model,stage.player.visual_mode,0.0)
 	var focus := get_viewport().gui_get_focus_owner()
-	var blocked: bool = (is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed)) or (stage.player.grenades and stage.player.grenades.busy()) or stage.player.model.death_ragdoll.active or stage.player.health<=0 or (stage.developer.blocks_mouse() if is_instance_valid(stage.developer) else not cursor_active) or focus is LineEdit or focus is TextEdit or stage.player.climbing or stage.player.parkour.active or stage.player.dash_left>0 or stage.player.slide_left>0
+	var blocked: bool = (is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed)) or (stage.player.grenades and stage.player.grenades.busy()) or stage.player.model.death_ragdoll.active or stage.player.health<=0 or (stage.developer.blocks_mouse() if is_instance_valid(stage.developer) else not cursor_active) or focus is LineEdit or focus is TextEdit or stage.player.climbing or stage.player.parkour.active or stage.player.reaching_ledge() or stage.player.dash_left>0 or stage.player.slide_left>0
 	blocked = blocked or stage.props_3d.kick_left>0.0 or inspection.active()
 	blocked = blocked or holstered or holster_blend>.01 or stage.player.get_up_left>0 or not stage.player.traversal.is_empty() or stage.bullet_time_actions.finishing() or stage.campaign_controls_locked()
 	gun.aiming = gun.tuning.weapon_enabled and gun.tuning.ads_enabled and gun.reload_left<=0 and not blocked and Input.is_action_pressed("core_aim")
@@ -571,7 +590,7 @@ func finish_tick() -> void:
 	if stage.props_3d.kick_left>0.0:
 		gun.firing = false
 		return
-	if (stage.player.grenades and stage.player.grenades.busy()) or stage.player.health<=0 or stage.player.model.death_ragdoll.active or stage.player.climbing or not stage.player.traversal.is_empty() or stage.player.parkour.active or stage.player.dash_left>0 or stage.player.slide_left>0:
+	if (stage.player.grenades and stage.player.grenades.busy()) or stage.player.health<=0 or stage.player.model.death_ragdoll.active or stage.player.climbing or not stage.player.traversal.is_empty() or stage.player.parkour.active or stage.player.reaching_ledge() or stage.player.dash_left>0 or stage.player.slide_left>0:
 		gun.cancel_reload()
 		gun.aiming = false
 		gun.firing = false

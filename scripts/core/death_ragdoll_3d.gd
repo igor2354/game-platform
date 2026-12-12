@@ -33,7 +33,10 @@ func prepare(rig: Skeleton3D,segments: Array) -> void:
  simulator = PhysicalBoneSimulator3D.new()
  simulator.active = false
  skeleton.add_child(simulator)
- if native_player: simulator.modification_processed.connect(capture_physical_pose)
+ simulator.modification_processed.connect(func():
+  if native_player or (active and get_parent().get_parent().has_node("BlastRecovery")):
+   capture_physical_pose()
+ )
  for entry in segments:
   var index := skeleton.find_bone(entry[0])
   if index<0: continue

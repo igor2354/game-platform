@@ -305,8 +305,11 @@ const PARAMS := [
 	["push_response","Сила выхода на скорость",10.0,500.0,10.0,"×","Толкание"],
 	["push_activation_delay","Задержка усилия после захвата",0.0,.5,.01,"с","Толкание"],
 	["kick_3d_double_tap","Интервал двойного G",.12,.4,.01,"с","Толкание"],
-	["kick_3d_reach","Дальность пинка",.6,1.3,.01,"м","Толкание"],
+	["kick_3d_reach","Дальность пинка от края тела",.6,1.3,.01,"м","Толкание"],
 	["kick_3d_push_speed","Скорость от пинка",.5,6.0,.1,"м/с","Толкание"],
+	["kick_3d_knockdown_chance","Шанс падения от пинка",0.0,1.0,.05,"×","Толкание"],
+	["kick_3d_stagger_duration","Время пошатывания от пинка",.2,1.5,.05,"с","Толкание"],
+	["kick_3d_knockdown_duration","Время на земле от пинка",.5,3.0,.05,"с","Толкание"],
 	["push_contact_distance","Свободный ход захвата",0.0,12.0,.5,"px","Толкание"],
 	["push_animation_rate","Темп шагов с предметом",.25,2.5,.05,"×","Толкание"],
 	["push_hand_height","Высота захвата руками",57.0,153.9,0.01,"px","Толкание"],
@@ -415,6 +418,9 @@ const PARAMS := [
 @export var kick_3d_double_tap := .24
 @export var kick_3d_reach := .95
 @export var kick_3d_push_speed := 2.8
+@export var kick_3d_knockdown_chance := .45
+@export var kick_3d_stagger_duration := .65
+@export var kick_3d_knockdown_duration := 1.0
 @export var push_contact_distance := 4.0
 @export var push_animation_rate := 1.0
 @export var push_hand_height := 114.0
