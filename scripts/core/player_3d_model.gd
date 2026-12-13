@@ -67,6 +67,7 @@ func _ready() -> void:
  crouch_clip.bind(self)
  grab_crate_clip.bind(self)
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
+ shift_rng.seed = 20261125
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
  # Use the common hip as root so the pelvis and spine stay connected.
@@ -230,6 +231,7 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
   yaw_speed = 0
  if mode != last_mode:
   transition_left = .065 if burst else TRANSITION_TIME
+  if traversing and mode=="vault": transition_left = minf(.065,actor.parkour.duration*.13)
   last_mode = mode
  if authored_mantle:
   flight_lift = 0.0
@@ -331,8 +333,18 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  apply_points(points)
  if mode=="kick": kick_clip.apply_pose(self,phase)
  if mode == "climb": climb_fingers()
- var vaulting := traversing and mode=="vault"
- if (mode == "jump" and not authored_run_jump) or vaulting: TRAVERSAL_POSE.shape_legs(self,mode,phase)
+ if traversing and mode=="vault":
+  var route = actor.parkour
+  var t := lerpf(route.previous_vault_time,route.vault_time,Engine.get_physics_interpolation_fraction())/float(route.duration)
+  rendered_lift = 0.0
+  feet.clear_contacts()
+  run_foot_lock(false)
+  slope_foot_lock(false,mode,delta)
+  TRAVERSAL_POSE.vault(self,actor,t)
+  # Blend out the incoming stride before the hand takes weight.
+  finish_pose(delta,transition_left<=0.0 or t>=.13,true)
+  return
+ if mode == "jump" and not authored_run_jump: TRAVERSAL_POSE.jump(self,phase)
  if mode in ["run","sprint"]: run_arms(phase,mode=="sprint")
  elif mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode,phase)
  if authored_run_jump: run_jump_clip.apply_pose(self,actor.run_jump_motion==1)
@@ -346,10 +358,12 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if not weapon_pose.is_empty() and mode!="kick" and not authored_stg and not walking_stg:
   # Keep the authored lower-body placement during the standing transition.
   preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,"crouch" if authored_crouch and mode=="idle" else mode)
+ if not authored_run_jump and not walking_stg and not grab_crate_clip.active and mode!="kick":
+  breathing(mode,delta,phase)
+  idle_life(mode,delta)
  finish_pose(delta,mode=="kick")
- if (mode == "jump" and not authored_run_jump and (not actor is CharacterBody3D or not actor.is_on_floor())) or vaulting:
-  TRAVERSAL_POSE.align_body(self,mode,phase)
- if vaulting: TRAVERSAL_POSE.vault_contact(self,phase,actor)
+ if mode == "jump" and not authored_run_jump and (not actor is CharacterBody3D or not actor.is_on_floor()):
+  TRAVERSAL_POSE.align_jump(self,phase)
  mantle_clip.release_offset(self)
  var slope_gait := walking_slope(actor,mode)
  if (walking_stg or (authored_crouch and mode in ["idle","crouch"])) and slope_pose_grade.length_squared()<SLOPE_EPSILON*SLOPE_EPSILON:
@@ -385,15 +399,17 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
     var c: Node3D = weapon_pose.combat
     var palm: Vector3 = palm_axes[hand_slot]
     var length: float = _joint(prefix+"hand").distance_to(_joint(prefix+"hand_anchor"))*rig.global_basis.get_scale().x
+    # Stock in the shoulder: the trigger-hand elbow rises and opens outward.
+    var lift: float = preload("res://scripts/core/player_weapon_pose_3d.gd").elbow_lift(self) if side=="Near" else 0.0
     for iteration in 24:
      var wrist: Vector3 = grasp_points[hand_slot]-palm*length
      var aim_y: float = 0.0 if c.inspection.active() else c.aim_direction.y
      var vertical := smoothstep(.55,.95,absf(aim_y))
-     var elbow: Vector3 = wrist-palm*.23-c.pivot.global_basis.y*.10+global_basis.orthonormalized().z*(.30*vertical)+c.pivot.global_basis.z*(.04 if side=="Near" else -.04)
+     var elbow: Vector3 = wrist-palm*.23-c.pivot.global_basis.y*lerpf(.10,.02,lift)+global_basis.orthonormalized().z*(.30*vertical)+c.pivot.global_basis.z*(lerpf(.04,.16,lift) if side=="Near" else -.04)
      var down_weight := smoothstep(.55,.9,-aim_y)
      var low_elbow: Vector3 = rig.to_global(_joint(prefix+"upperarm"))+Vector3.DOWN*.40-global_basis.orthonormalized().z*.12+global_basis.orthonormalized().x*(-.35 if side=="Near" else .35)
      elbow = elbow.lerp(low_elbow,down_weight)
-     if aim_y<.5: elbow.y = minf(elbow.y,rig.to_global(_joint(prefix+"upperarm")).y-.14)
+     if aim_y<.5: elbow.y = minf(elbow.y,rig.to_global(_joint(prefix+"upperarm")).y-lerpf(.14,.05,lift))
      _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",rig.to_local(elbow),rig.to_local(wrist))
      # Clear the torso before the wrist check, so the palm follows the final forearm.
      arm_body_clearance(prefix,wrist,elbow)
@@ -413,7 +429,8 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  grenade_hands(delta)
 
 func grenade_hands(dt: float) -> void:
- var controller=get_parent().grenades if "grenades" in get_parent() else null
+ # A model outside the hero (tests, previews) has no grenade controller.
+ var controller = get_parent().get("grenades") if get_parent() else null
  var wanted=controller!=null and (controller.preparing() or controller.throw_progress>0.0)
  if last_mode=="climb" and controller!=null and controller.ladder_stowed:
   grenade_blend = 0.0
@@ -581,7 +598,7 @@ func update_landing(body: CharacterBody3D, mode: String, delta: float) -> void:
  landing_elapsed = minf(.25,landing_elapsed+delta)
  landing_compression = landing_depth*smoothstep(0.0,.052,landing_elapsed)*(1.0-smoothstep(.058,.24,landing_elapsed))
 
-func finish_pose(delta: float, use_sample_directly := false) -> void:
+func finish_pose(delta: float, use_sample_directly := false, world_contacts := false) -> void:
  # Blend local rotations/translations, preserving inherited bone lengths.
  var weight := 1.0
  if pose_initialized and delta>0:
@@ -592,7 +609,7 @@ func finish_pose(delta: float, use_sample_directly := false) -> void:
  for i in rig.get_bone_count():
   var target := rig.get_bone_pose(i)
   if pose_initialized and delta>0: target = rendered_pose[i].interpolate_with(target,weight)
-  if pose_initialized and delta>0 and not use_sample_directly and i in [indices.r_shin,indices.l_shin]:
+  if pose_initialized and delta>0 and not use_sample_directly and not world_contacts and i in [indices.r_shin,indices.l_shin]:
    var previous_rotation := rendered_pose[i].basis.orthonormalized().get_rotation_quaternion()
    var next_rotation := target.basis.orthonormalized().get_rotation_quaternion()
    var turn := previous_rotation.angle_to(next_rotation)
@@ -603,9 +620,8 @@ func finish_pose(delta: float, use_sample_directly := false) -> void:
  rendered_pose = next
  pose_initialized = true
  transition_left = maxf(0,transition_left-delta)
- # On a ladder hands/feet already target world rungs; the floor snap below
- # would pull the lowest rung contact down to the body origin.
- if last_mode == "climb": return
+ # Ladder and vault targets already include the offset from the capsule.
+ if last_mode == "climb" or world_contacts: return
  # Feet of the visual rest on the CharacterBody3D foot origin, not ankle pivots.
  var lowest := INF
  for name in ["r_foot","l_foot","r_toes","l_toes"]:
@@ -613,6 +629,259 @@ func finish_pose(delta: float, use_sample_directly := false) -> void:
   lowest = minf(lowest,p.y-p.z*(stair_pose_grade+slope_pose_grade.y)-p.x*slope_pose_grade.x)
  rendered_lift = lerpf(rendered_lift,flight_lift,weight)
  model.position.y += SOLE_CLEARANCE+rendered_lift-lowest+slope_offset
+
+# Idle breathing: an additive layer on top of the stance and the weapon body
+# pose, applied before the blend. The inhale opens the chest (thoracic
+# extension around its own lateral axis) and lifts the shoulder girdle through
+# a small spine1 shift (the rig has no clavicles); the neck takes back most of
+# the chest tilt so the head stays level. The weapon mount reads the shoulder
+# afterwards, so the stock rises with it while the barrel keeps the aim. Free
+# arms are re-aimed and keep hanging; legs and soles are untouched.
+# Settings: CoreMovementSettings, F3 -> "Анимация героя".
+const BREATH_FADE := .35 # seconds to fade the layer in or out
+const BREATH_INHALE := .42 # share of the cycle spent inhaling
+const BREATH_NECK_KEEP := .85 # share of the chest tilt cancelled by the neck
+const BREATH_REST_SPEED := .2 # m/s; a faster body is not at rest
+const BREATH_REST_MODES := ["idle","crouch"]
+var breathing_settings: CoreMovementSettings # tests; otherwise the hero profile
+var breath_phase := 0.0
+var breath_weight := 0.0
+var breath_exertion := 0.0
+var breath_clock := 0.0
+
+func breathing_profile() -> CoreMovementSettings:
+ if breathing_settings: return breathing_settings
+ var parent := get_parent()
+ if parent == null: return null
+ return parent.get("tuning") as CoreMovementSettings
+
+# Mean height of both shoulder joints in skeleton space.
+func shoulder_line() -> float:
+ return (_joint("r_upperarm").y+_joint("l_upperarm").y)*.5
+
+func breathing(mode: String,delta: float,phase: float) -> void:
+ var profile := breathing_profile()
+ if profile == null or not profile.idle_breathing_enabled:
+  breath_weight = 0.0
+  breath_exertion = 0.0
+  return
+ if delta > 0:
+  var step := minf(delta,.1)
+  # Sprint and ordinary running build up shortness of breath; any other
+  # state lets it calm down over the recovery time.
+  if mode == "sprint":
+   breath_exertion = minf(1.0,breath_exertion+step/CoreMovementSettings.BREATHING_SPRINT_FILL)
+  elif mode == "run" and breath_exertion < CoreMovementSettings.BREATHING_RUN_LEVEL:
+   breath_exertion = minf(CoreMovementSettings.BREATHING_RUN_LEVEL,breath_exertion+step/(2.0*CoreMovementSettings.BREATHING_SPRINT_FILL))
+  else:
+   breath_exertion = maxf(0.0,breath_exertion-step/maxf(.1,profile.breathing_recovery_time))
+  var resting: bool = mode in BREATH_REST_MODES
+  if get_parent() is CharacterBody3D:
+   var velocity: Vector3 = get_parent().velocity
+   if Vector2(velocity.x,velocity.z).length() > BREATH_REST_SPEED: resting = false
+  breath_weight = move_toward(breath_weight,1.0 if resting else 0.0,step/BREATH_FADE)
+  breath_clock = fmod(breath_clock+step,1000.0)
+  var exertion := breath_exertion*profile.breathing_exertion
+  # A slow irregular drift keeps the rhythm from reading as a metronome.
+  var drift := 1.0+.05*sin(breath_clock*TAU*.23)+.03*sin(breath_clock*TAU*.61)
+  var rate := minf(CoreMovementSettings.BREATHING_MAX_RATE,profile.breathing_rate*(1.0+exertion))*drift
+  breath_phase = fposmod(breath_phase+step*rate/60.0,1.0)
+ # Ladder hands are world-anchored to rungs: no chest motion under them.
+ if mode == "climb": breath_weight = 0.0
+ if breath_weight <= 0.0: return
+ var p := breath_phase
+ var inhale := smoothstep(0.0,BREATH_INHALE,p) if p < BREATH_INHALE else 1.0-smoothstep(BREATH_INHALE,1.0,p)
+ var depth := breath_weight*inhale*(1.0+CoreMovementSettings.BREATHING_DEPTH_GAIN*breath_exertion*profile.breathing_exertion)
+ if not weapon_pose.is_empty():
+  # Aiming holds the breath: only a share of the movement stays in ADS.
+  depth *= lerpf(1.0,profile.breathing_ads_share,clampf(float(weapon_pose.get("ads",0.0)),0.0,1.0))
+ if depth <= .00001: return
+ var tilt := deg_to_rad(profile.breathing_chest_angle)*depth
+ var lift := profile.breathing_shoulder_lift*.001*depth/maxf(.0001,rig.global_basis.get_scale().x)
+ var spine: int = indices.spine1
+ var chest := rig.get_bone_global_pose(spine)
+ var up := _joint("neck1")-chest.origin
+ if up.length_squared() < .000001: return
+ up = up.normalized()
+ # The chest's own forward: follows the weapon chest turn of the body layer.
+ var turn := (chest.basis*rig.get_bone_global_rest(spine).basis.inverse()).orthonormalized()
+ var forward := turn*Vector3(0,0,1)
+ forward -= up*forward.dot(up)
+ if forward.length_squared() < .000001: return
+ var axis := up.cross(forward.normalized()).normalized()
+ var shoulders_before := shoulder_line()
+ chest.basis = Basis(axis,-tilt)*chest.basis
+ chest.origin += Vector3.UP*lift
+ rig.set_bone_global_pose(spine,chest)
+ var neck := rig.get_bone_global_pose(indices.neck1)
+ neck.basis = Basis(axis,tilt*BREATH_NECK_KEEP)*neck.basis
+ rig.set_bone_global_pose(indices.neck1,neck)
+ # The shoulder joints sit off the chest axis, so the backward tilt alone
+ # lowers them (≈30 % of the lift at the old 1.5°). Top the spine1 shift up
+ # until the shoulder line rises exactly by the configured lift.
+ var shortfall := shoulders_before+lift-shoulder_line()
+ if absf(shortfall) > .00001:
+  chest = rig.get_bone_global_pose(spine)
+  chest.origin += Vector3.UP*shortfall
+  rig.set_bone_global_pose(spine,chest)
+ if mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode,phase)
+
+# Living stance: three additive layers after the breathing, before the blend.
+# - Weight shift: at rest the hips drift toward one foot and back every few
+#   seconds. Ankles and toes keep their place (the legs are re-solved); the
+#   hips sink just enough for the far leg to keep reaching its foot.
+# - Sway: a slow irregular chest rotation (incommensurate sines). The neck takes
+#   back part of it; the barrel keeps the aim, the stock follows the shoulder
+#   through mount().
+# - Head look: with a weapon and outside ADS the neck and head pitch toward the
+#   aim with a lag and a limit; in ADS sight_head() sets the head afterwards.
+# Settings: CoreMovementSettings, F3 -> "Анимация героя".
+const LIFE_FADE := .5 # seconds to fade a layer in or out
+const LIFE_ADS_SHARE := .4 # share of weight shift and sway kept while aiming
+const SHIFT_FOOT_LIMIT := .4 # hips never travel more than this share of the foot spacing
+const SWAY_NECK_KEEP := .6 # share of the chest sway cancelled by the neck
+const LOOK_NECK_SHARE := .35 # share of the head look taken by the neck
+const LOOK_MODES := ["idle","walk","crouch","crouch_walk","jump"]
+var shift_rng := RandomNumberGenerator.new()
+var shift_weight := 0.0
+var shift_value := 0.0 # -1 far foot (l_) .. +1 near foot (r_)
+var shift_from := 0.0
+var shift_to := 0.0
+var shift_progress := 1.0
+var shift_hold := 1.0
+var shift_offset := Vector3.ZERO # hip offset applied this frame, skeleton space
+var sway_weight := 0.0
+var sway_clock := 0.0
+var look_weight := 0.0
+var look_angle := 0.0 # radians, smoothed head pitch toward the aim
+
+func at_rest(mode: String) -> bool:
+ if mode not in BREATH_REST_MODES: return false
+ if get_parent() is CharacterBody3D:
+  var velocity: Vector3 = get_parent().velocity
+  if Vector2(velocity.x,velocity.z).length() > BREATH_REST_SPEED: return false
+ return true
+
+func idle_life(mode: String,delta: float) -> void:
+ shift_offset = Vector3.ZERO
+ var profile := breathing_profile()
+ if profile == null:
+  shift_weight = 0.0
+  sway_weight = 0.0
+  look_weight = 0.0
+  return
+ var step := minf(delta,.1) if delta > 0 else 0.0
+ var resting := at_rest(mode)
+ shift_weight = move_toward(shift_weight,1.0 if resting else 0.0,step/LIFE_FADE) if profile.idle_weight_shift_enabled else 0.0
+ sway_weight = move_toward(sway_weight,1.0 if resting else 0.0,step/LIFE_FADE) if profile.idle_sway_enabled else 0.0
+ var ads := 0.0
+ if not weapon_pose.is_empty(): ads = clampf(float(weapon_pose.get("ads",0.0)),0.0,1.0)
+ var share := lerpf(1.0,LIFE_ADS_SHARE,ads)
+ if step > 0:
+  if shift_progress < 1.0:
+   shift_progress = minf(1.0,shift_progress+step/maxf(.05,profile.weight_shift_time))
+  else:
+   shift_hold -= step
+   if shift_hold <= 0.0:
+    shift_from = shift_value
+    shift_to = (-1.0 if shift_to > 0.0 else 1.0)*shift_rng.randf_range(.6,1.0)
+    shift_progress = 0.0
+    shift_hold = profile.weight_shift_interval*shift_rng.randf_range(.7,1.3)
+  shift_value = lerpf(shift_from,shift_to,smoothstep(0.0,1.0,shift_progress))
+  sway_clock = fmod(sway_clock+step*profile.idle_sway_speed,1000.0)
+ var shift := shift_weight*shift_value*share*profile.weight_shift_amount*.01/maxf(.0001,rig.global_basis.get_scale().x)
+ if absf(shift) > .000001: shift_hips(shift)
+ var sway := deg_to_rad(profile.idle_sway_angle)*sway_weight*share
+ if sway > .000001: sway_chest(sway,mode)
+ head_look(mode,step,delta,profile)
+
+# Moves the hips toward the near (+) or far (-) foot by `amount` skeleton units.
+func shift_hips(amount: float) -> void:
+ var prefixes := ["r_","l_"]
+ var ankles: Array[Vector3] = []
+ var toes: Array[Vector3] = []
+ var knees: Array[Vector3] = []
+ var reach: Array[float] = []
+ for prefix: String in prefixes:
+  ankles.append(_joint(prefix+"foot"))
+  toes.append(_joint(prefix+"toes"))
+  knees.append(_joint(prefix+"shin"))
+  reach.append(_joint(prefix+"thigh").distance_to(_joint(prefix+"foot")))
+ var across := ankles[0]-ankles[1]
+ across.y = 0.0
+ if across.length() < .02:
+  across = rig.get_bone_global_rest(indices.r_foot).origin-rig.get_bone_global_rest(indices.l_foot).origin
+  across.y = 0.0
+ if across.length_squared() < .000001: return
+ var limit := across.length()*SHIFT_FOOT_LIMIT
+ var offset := across.normalized()*clampf(amount,-limit,limit)
+ # Keep every thigh-to-ankle distance: lower the hips where a leg would stretch.
+ var drop := 0.0
+ for i in 2:
+  var leg: Vector3 = ankles[i]-(_joint(prefixes[i]+"thigh")+offset)
+  if leg.length() <= reach[i]: continue
+  var flat := Vector2(leg.x,leg.z).length()
+  if flat >= reach[i]: continue
+  drop = maxf(drop,-leg.y-sqrt(reach[i]*reach[i]-flat*flat))
+ offset.y -= drop
+ var hip := rig.get_bone_global_pose(indices.hip)
+ hip.origin += offset
+ rig.set_bone_global_pose(indices.hip,hip)
+ for i in 2:
+  var prefix: String = prefixes[i]
+  var forward := toes[i]-ankles[i]
+  forward.y = 0.0
+  forward = forward.normalized() if forward.length_squared() > .000001 else Vector3(0,0,1)
+  # Knees keep their bend plane and point over the toes.
+  _limb(prefix+"thigh",prefix+"shin",prefix+"foot",knees[i]+offset+forward*.1,ankles[i])
+  _aim(prefix+"foot",prefix+"toes",toes[i]-ankles[i])
+ shift_offset = offset
+
+func sway_chest(angle: float,mode: String) -> void:
+ var spine: int = indices.spine1
+ var chest := rig.get_bone_global_pose(spine)
+ var up := _joint("neck1")-chest.origin
+ if up.length_squared() < .000001: return
+ up = up.normalized()
+ var turn := (chest.basis*rig.get_bone_global_rest(spine).basis.inverse()).orthonormalized()
+ var forward := turn*Vector3(0,0,1)
+ forward -= up*forward.dot(up)
+ if forward.length_squared() < .000001: return
+ forward = forward.normalized()
+ var lateral := up.cross(forward).normalized()
+ var t := sway_clock
+ var twist := (.6*sin(t*TAU*.17+.7)+.4*sin(t*TAU*.41+2.1))*angle
+ var roll := (.6*sin(t*TAU*.13)+.4*sin(t*TAU*.31+1.3))*angle
+ var bow := (.6*sin(t*TAU*.11+2.4)+.4*sin(t*TAU*.29+.4))*angle*.5
+ chest.basis = Basis(up,twist)*Basis(forward,roll)*Basis(lateral,bow)*chest.basis
+ rig.set_bone_global_pose(spine,chest)
+ var keep := SWAY_NECK_KEEP
+ var neck := rig.get_bone_global_pose(indices.neck1)
+ neck.basis = Basis(lateral,-bow*keep)*Basis(forward,-roll*keep)*Basis(up,-twist*keep)*neck.basis
+ rig.set_bone_global_pose(indices.neck1,neck)
+ if weapon_pose.is_empty() and mode in ["idle","crouch"]: free_arms(mode,0.0)
+
+func head_look(mode: String,step: float,delta: float,profile: CoreMovementSettings) -> void:
+ var allowed: bool = profile.head_look_enabled and not weapon_pose.is_empty() and mode in LOOK_MODES
+ var target := 0.0
+ if allowed:
+  var aim: Vector3 = weapon_pose.combat.aim_direction
+  var limit := deg_to_rad(profile.head_look_max_angle)
+  # Steep aim already bends the whole chest (player_weapon_pose_3d.body()).
+  target = clampf(atan2(aim.y,absf(aim.x)),-limit,limit)*(1.0-smoothstep(.68,.98,absf(aim.y)))
+ if delta <= 0.0 or profile.head_look_lag <= 0.0: look_angle = target
+ else: look_angle = lerpf(look_angle,target,1.0-exp(-step/profile.head_look_lag))
+ look_weight = move_toward(look_weight,1.0 if allowed else 0.0,step/LIFE_FADE) if profile.head_look_enabled else 0.0
+ var angle := look_angle*look_weight
+ if absf(angle) < .00001: return
+ # The model's lateral axis in skeleton space; -angle pitches forward (+Z) up.
+ var axis := ((rig.global_basis.inverse()*global_basis)*Vector3.RIGHT).normalized()
+ var neck := rig.get_bone_global_pose(indices.neck1)
+ neck.basis = Basis(axis,-angle*LOOK_NECK_SHARE)*neck.basis
+ rig.set_bone_global_pose(indices.neck1,neck)
+ var head := rig.get_bone_global_pose(indices.head)
+ head.basis = Basis(axis,-angle*(1.0-LOOK_NECK_SHARE))*head.basis
+ rig.set_bone_global_pose(indices.head,head)
 
 # Native vertical ladder: diagonal pairs (near hand + far foot, far hand + near
 # foot) alternate. Stance contacts stay on world rungs because the phase comes

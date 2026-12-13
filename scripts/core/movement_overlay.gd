@@ -13,7 +13,7 @@ var defaults: Resource
 var profile_owner: CoreMovementOverlay
 var profile_keys: Array[String] = [] # Optional independent view of a shared CFG.
 var params: Array = CoreMovementSettings.PARAMS
-var groups := ["Бег","Прыжок","Дэш","Лестница","Маршевые лестницы","Терраформинг","Лопата","Паркур","Склоны","Приседание","Спринт","Подкат","Ходьба","Движение задом","Разгон","Здоровье","Толкание"]
+var groups := ["Бег","Прыжок","Дэш","Лестница","Маршевые лестницы","Терраформинг","Лопата","Паркур","Склоны","Приседание","Спринт","Подкат","Ходьба","Движение задом","Разгон","Здоровье","Толкание","Анимация героя"]
 var heading_text := "НАСТРОЙКА ДВИЖЕНИЯ · F3"
 var help_text := "Изменения применяются сразу. Проверяйте на площадке."
 var current_values_text := "Текущие значения · новые тайминги со следующего действия"
@@ -205,6 +205,10 @@ func _ready() -> void:
 			box.add_child(hint)
 		if settings is CoreMovementSettings and group == "Толкание":
 			var hint := _label("G рядом с предметом — взять / отпустить.\nA/D — толкать или тянуть; остановка сохраняет захват.\nДля стрельбы и прыжка сначала отпустите предмет.",14)
+			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			box.add_child(hint)
+		if settings is CoreMovementSettings and group == "Анимация героя":
+			var hint := _label("Дыхание — слой поверх стойки: только на месте, стоя и в приседе.\nГрудь раскрывается, плечи и оружие поднимаются; голова почти неподвижна.\nБег и спринт дают одышку; в прицеле дыхание задерживается.\nНа месте таз переходит с ноги на ногу, корпус слегка покачивается; в прицеле — 40 %.\nС оружием голова с задержкой смотрит вверх-вниз за прицелом.\nДействует на 3D-герое; в 2D-Полигоне значения только сохраняются.",14)
 			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			box.add_child(hint)
 		if settings is CoreZombieSettings:
@@ -587,6 +591,12 @@ func _update_readout_values() -> void:
 			return
 		if tabs.get_tab_title(tabs.current_tab) == "Урон":
 			readout.text = "Урон: голова %.1f · корпус %.1f HP\nРуки %.1f · ноги %.1f HP в здоровье\nОтрыв: рука %.0f · нога %.0f базового урона\nПрочность снимается без множителя зоны." % [settings.damage*settings.head_damage_multiplier,settings.damage*settings.torso_damage_multiplier,settings.damage*settings.arm_damage_multiplier,settings.damage*settings.leg_damage_multiplier,settings.arm_durability,settings.leg_durability]
+			return
+		return
+	if settings is CoreMovementSettings and tabs.get_tab_title(tabs.current_tab) == "Анимация героя":
+		var exertion: float = settings.breathing_exertion
+		readout.text = "Дыхание в стойке: %s\nПокой %.0f вдохов/мин · после спринта до %.0f/мин\nГлубина после спринта до %.0f%% · успокоение %.1f с\nГрудь %.1f° · плечи %.1f мм · в прицеле %.0f%%" % ["включено" if settings.idle_breathing_enabled else "выключено",settings.breathing_rate,minf(CoreMovementSettings.BREATHING_MAX_RATE,settings.breathing_rate*(1.0+exertion)),(1.0+CoreMovementSettings.BREATHING_DEPTH_GAIN*exertion)*100,settings.breathing_recovery_time,settings.breathing_chest_angle,settings.breathing_shoulder_lift,settings.breathing_ads_share*100]
+		readout.text += "\nПеренос веса: %s · %.2f см · раз в %.1f с за %.1f с\nПокачивание: %s · %.2f° · темп %.2f×\nВзгляд за прицелом: %s · до %.0f° · задержка %.2f с" % ["вкл." if settings.idle_weight_shift_enabled else "выкл.",settings.weight_shift_amount,settings.weight_shift_interval,settings.weight_shift_time,"вкл." if settings.idle_sway_enabled else "выкл.",settings.idle_sway_angle,settings.idle_sway_speed,"вкл." if settings.head_look_enabled else "выкл.",settings.head_look_max_angle,settings.head_look_lag]
 		return
 	var size_factor: float = motion_player.motion_scale() if is_instance_valid(motion_player) else 1.0
 	var height: float = settings.jump_speed*settings.jump_speed/(2*settings.gravity)*size_factor

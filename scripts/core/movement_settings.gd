@@ -46,7 +46,11 @@ const SWITCHES := [
 	["health_enabled", "Получать урон", "Здоровье", "Выключено: входящий урон не уменьшает HP. Ручное изменение HP, лечение и отдельное бессмертие остаются доступны."],
 	["fall_damage_enabled", "Урон от падения", "Здоровье", "В 3D приземление после быстрого падения отнимает HP."],
 	["push_enabled", "Захват и перемещение включены", "Толкание", "G — взять/отпустить предмет; A/D — толкать и тянуть. Выключение освобождает руки; гравитация и импульсы пуль сохраняются."],
-	["kick_3d_enabled", "Пинок 3D включён", "Толкание", "Быстрое двойное G отталкивает противника или предмет."]
+	["kick_3d_enabled", "Пинок 3D включён", "Толкание", "Быстрое двойное G отталкивает противника или предмет."],
+	["idle_breathing_enabled", "Дыхание в стойке", "Анимация героя", "Вдох и выдох на месте: грудь, плечи и оружие. Выключение сразу возвращает прежнюю стойку."],
+	["idle_weight_shift_enabled", "Перенос веса в стойке", "Анимация героя", "На месте таз раз в несколько секунд плавно переходит к одной ноге и обратно. Стопы не сдвигаются."],
+	["idle_sway_enabled", "Мелкие движения корпуса", "Анимация героя", "Медленное неровное покачивание груди и плеч на месте. Направление ствола не меняется."],
+	["head_look_enabled", "Взгляд за прицелом", "Анимация героя", "С оружием голова и шея с задержкой поворачиваются вверх-вниз за прицелом. В прицеливании (ПКМ) голову ведёт прицел."]
 ]
 @export var parkour_hold_move_enabled := true
 @export var parkour_enabled := true
@@ -313,7 +317,20 @@ const PARAMS := [
 	["push_contact_distance","Свободный ход захвата",0.0,12.0,.5,"px","Толкание"],
 	["push_animation_rate","Темп шагов с предметом",.25,2.5,.05,"×","Толкание"],
 	["push_hand_height","Высота захвата руками",57.0,153.9,0.01,"px","Толкание"],
-	["push_hand_spacing","Разнос кистей по высоте",0.0,57.0,0.01,"px","Толкание"]
+	["push_hand_spacing","Разнос кистей по высоте",0.0,57.0,0.01,"px","Толкание"],
+	["breathing_rate","Частота дыхания в покое",6.0,30.0,1.0,"/мин","Анимация героя"],
+	["breathing_chest_angle","Раскрытие груди на вдохе",0.0,5.0,.1,"°","Анимация героя"],
+	["breathing_shoulder_lift","Подъём плеч на вдохе",0.0,15.0,.5,"мм","Анимация героя"],
+	["breathing_exertion","Одышка после бега и спринта",0.0,2.0,.05,"×","Анимация героя"],
+	["breathing_recovery_time","Успокоение дыхания",1.0,30.0,.5,"с","Анимация героя"],
+	["breathing_ads_share","Дыхание в прицеле",0.0,1.0,.05,"×","Анимация героя"],
+	["weight_shift_amount","Смещение таза к опорной ноге",0.0,6.0,.25,"см","Анимация героя"],
+	["weight_shift_interval","Пауза между переносами веса",2.0,20.0,.5,"с","Анимация героя"],
+	["weight_shift_time","Длительность переноса веса",.4,4.0,.1,"с","Анимация героя"],
+	["idle_sway_angle","Размах покачивания корпуса",0.0,2.0,.05,"°","Анимация героя"],
+	["idle_sway_speed","Темп покачивания",.25,3.0,.05,"×","Анимация героя"],
+	["head_look_max_angle","Предел поворота головы",0.0,60.0,1.0,"°","Анимация героя"],
+	["head_look_lag","Задержка взгляда",0.0,.6,.01,"с","Анимация героя"]
 ]
 
 @export_category("Паркур")
@@ -425,6 +442,31 @@ const PARAMS := [
 @export var push_animation_rate := 1.0
 @export var push_hand_height := 114.0
 @export var push_hand_spacing := 22.8
+@export_category("Анимация героя")
+# Idle breathing layer of the native 3D hero (player_3d_model.gd).
+@export var idle_breathing_enabled := true
+@export var breathing_rate := 14.0 # breaths per minute at rest
+@export var breathing_chest_angle := 3.5 # degrees of chest opening at the full inhale; readable in the game camera
+@export var breathing_shoulder_lift := 10.0 # millimetres in the world at the full inhale
+@export var breathing_exertion := 1.0 # 1× doubles the rate right after a full sprint
+@export var breathing_recovery_time := 8.0 # seconds from full exertion to calm breathing
+@export var breathing_ads_share := .35 # share of the movement kept while aiming
+# Shortness of breath: sprint fills it, ordinary running up to a ceiling.
+const BREATHING_SPRINT_FILL := 3.0 # seconds of sprint to full exertion; ordinary run is twice as slow
+const BREATHING_RUN_LEVEL := .45 # exertion ceiling reached by ordinary running
+const BREATHING_MAX_RATE := 48.0 # breaths per minute, upper bound after a sprint
+const BREATHING_DEPTH_GAIN := .9 # extra depth at full exertion and 1× shortness of breath
+# Living stance layers of the native 3D hero (player_3d_model.gd -> idle_life()).
+@export var idle_weight_shift_enabled := true
+@export var weight_shift_amount := 2.5 # centimetres of hip travel toward the loaded foot
+@export var weight_shift_interval := 7.0 # seconds of rest between shifts (±30 %)
+@export var weight_shift_time := 1.6 # seconds one shift takes
+@export var idle_sway_enabled := true
+@export var idle_sway_angle := .6 # degrees, peak chest sway on each axis
+@export var idle_sway_speed := 1.0 # tempo multiplier of the sway
+@export var head_look_enabled := true
+@export var head_look_max_angle := 35.0 # degrees of head pitch toward the aim
+@export var head_look_lag := .12 # seconds, time constant of the head following the aim
 
 func acceleration_step(speed: float,target: float,current_acceleration: float,rate: float,delta: float) -> Vector2:
 	# Limit jerk while ramping up; taper acceleration using the remaining
