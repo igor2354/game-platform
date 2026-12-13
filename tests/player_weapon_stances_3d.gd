@@ -7,6 +7,11 @@ func check(ok: bool,label: String):
  if not ok:
   failures+=1
   if failures<18: print("FAIL ",label)
+# Distance from the right eye to the sight line of the weapon, metres.
+func eye_line(c,m) -> float:
+ var eye: Vector3=m.rig.to_global(m._joint("r_eye"))
+ var sight: Vector3=c.pivot.to_global(preload("res://scripts/core/player_weapon_pose_3d.gd").SIGHT)
+ return (eye-sight).cross(c.pivot.global_basis.x.normalized()).length()
 func run():
  var scene=load("res://scenes/core/polygon_3d.tscn").instantiate()
  scene.load_user_settings=false
@@ -55,7 +60,34 @@ func run():
     var eye: Vector3=m.rig.to_global(m._joint("r_eye"))
     var sight: Vector3=c.pivot.to_global(preload("res://scripts/core/player_weapon_pose_3d.gd").SIGHT)
     check((eye-sight).cross(c.pivot.basis.x).length()<.025,"eye on sight line")
+    print("ADS face=%d eye_to_sight_line=%.3f" % [face,eye_line(c,m)])
    if state=="calm": check(c.pivot.basis.x.y<-.65,"lowered barrel")
+   if state=="hip":
+    var stock: Vector3=c.pivot.to_global(preload("res://scripts/core/player_weapon_pose_3d.gd").butt(c))
+    var shoulder: Vector3=m.rig.to_global(m._joint("r_upperarm"))
+    check(stock.distance_to(shoulder)<.15,"ready fire: stock in the shoulder pocket")
+    print("SHOULDER_FIRE face=%d stock_to_shoulder=%.3f elbow_below_shoulder=%.3f eye_to_sight_line=%.3f" % [face,stock.distance_to(shoulder),shoulder.y-m.rig.to_global(m._joint("r_forearm")).y,eye_line(c,m)])
+ # Shouldered ready fire (F4 -> Оружие): elbow, cheek and the old hip stock.
+ c.cursor_screen=scene.camera.unproject_position(Vector3(5,1.4,0))
+ var measured := {}
+ for variant in [["off",false,.7,.6],["no_lift",true,0.0,.6],["lift",true,.7,.6],["no_cheek",true,.7,0.0],["full_cheek",true,.7,1.0]]:
+  c.gun.tuning.shoulder_fire_3d_enabled=variant[1]
+  c.gun.tuning.shoulder_fire_3d_elbow=variant[2]
+  c.gun.tuning.shoulder_fire_3d_cheek=variant[3]
+  for i in 60:
+   c._process(1.0/60)
+   p._process(1.0/60)
+  var shoulder: Vector3=m.rig.to_global(m._joint("r_upperarm"))
+  measured[variant[0]]=[c.pivot.to_global(preload("res://scripts/core/player_weapon_pose_3d.gd").butt(c)).distance_to(shoulder),shoulder.y-m.rig.to_global(m._joint("r_forearm")).y,eye_line(c,m)]
+  check(m.rig.to_global(m._joint("r_hand")).distance_to(m.weapon_grips[0])<.025,"ready fire "+variant[0]+": trigger hand on the grip")
+  print("SHOULDER_FIRE ",variant[0]," stock_to_shoulder=%.3f elbow_below_shoulder=%.3f eye_to_sight_line=%.3f" % measured[variant[0]])
+ check(measured.off[0]>.15,"switch off: stock back at the hip")
+ check(measured.lift[1]<measured.no_lift[1]-.02,"raised elbow at least 2 cm higher")
+ check(measured.lift[2]<measured.no_cheek[2]-.005,"head lowered toward the stock")
+ check(measured.full_cheek[2]<measured.lift[2],"full cheek share brings the eye closer to the sight line")
+ c.gun.tuning.shoulder_fire_3d_enabled=true
+ c.gun.tuning.shoulder_fire_3d_elbow=.7
+ c.gun.tuning.shoulder_fire_3d_cheek=.6
  var event=InputEventMouseButton.new()
  event.button_index=MOUSE_BUTTON_RIGHT
  event.pressed=false

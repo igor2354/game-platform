@@ -4,6 +4,22 @@ const BUTT := Vector3(-.250,-.085,.001)
 const SIGHT := Vector3(.0,.041,.001)
 const CALM_CHEST_TURN := .35 # radians, about 20 degrees
 const CLEARANCE_POINTS := [Vector3(-.25,-.04,0),Vector3(-.13,-.04,0),Vector3.ZERO,Vector3(.15,0,0),Vector3(.35,0,0),Vector3(.55,0,0),Vector3(.22,-.24,0)]
+# Ready (hip) fire with the stock in the shoulder pocket instead of at the
+# pelvis: 1 when enabled for a long gun, 0 for the pistol or the old hip stock.
+# Settings: CoreShootingSettings, F4 -> "Оружие" ("Приклад в плече · 3D").
+static func shouldered(c: Node3D) -> float:
+ if c.gun.weapon_id=="m1911" or not bool(c.gun.tuning.get("shoulder_fire_3d_enabled")): return 0.0
+ return 1.0
+# Raised right elbow share for a shouldered long gun (ADS or ready fire).
+static func elbow_lift(m: Node3D) -> float:
+ if m.weapon_pose.is_empty(): return 0.0
+ var c: Node3D = m.weapon_pose.combat
+ if c.gun.weapon_id=="m1911" or c.gun.reload_left>0: return 0.0
+ var share: float = maxf(float(m.weapon_pose.ads),shouldered(c))*(1.0-float(m.weapon_pose.calm))
+ return clampf(float(c.gun.tuning.get("shoulder_fire_3d_elbow")),0.0,1.0)*share
+# Share of the ADS cheek weld (head and chest lean) kept in shouldered ready fire.
+static func cheek(c: Node3D,calm: float) -> float:
+ return shouldered(c)*clampf(float(c.gun.tuning.get("shoulder_fire_3d_cheek")),0.0,1.0)*(1.0-calm)
 static func butt(c: Node3D) -> Vector3:
  if c.gun.weapon_id=="svt": return Vector3(-.288,-.065,0)
  if c.gun.weapon_id=="m1911": return Vector3(-.05,-.02,0)
@@ -28,7 +44,7 @@ static func body(m: Node3D,mode: String) -> void:
    m._limb(prefix+"thigh",prefix+"shin",prefix+"foot",rest+Vector3(0,.4,.25),rest)
    var foot_rest: Vector3 = m.rig.get_bone_global_rest(m.indices[prefix+"toes"]).origin-m.rig.get_bone_global_rest(m.indices[prefix+"foot"]).origin
    m._aim(prefix+"foot",prefix+"toes",foot_rest)
-  m._aim("spine1","neck1",Vector3(0,1,lerpf(.10,.20,ads)*(1-calm)))
+  m._aim("spine1","neck1",Vector3(0,1,lerpf(.10,.20,maxf(ads,cheek(c,calm)))*(1-calm)))
  var aim: Vector3 = c.aim_direction
  var vertical := smoothstep(.68,.98,absf(aim.y))*(1-calm)
  var chest: Transform3D = m.rig.get_bone_global_pose(m.indices.spine1)
@@ -82,7 +98,8 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
  var pelvis: Vector3 = m.rig.to_global(m._joint("pelvis"))
  var hip_stock := pelvis+frame*Vector3(-.13,.20,-.02)
  var carry_stock := shoulder+frame*Vector3(-.075,-.015,.145)
- var stock := hip_stock.lerp(pocket,ads).lerp(carry_stock,calm)
+ var ready_stock := hip_stock.lerp(pocket,shouldered(c))
+ var stock := ready_stock.lerp(pocket,ads).lerp(carry_stock,calm)
  if c.gun.reload_left>0: stock = pocket+frame*Vector3(-.035,-.08,.08)
  if mode in ["sprint","kick"]: stock = carry_stock
  # The revised kick leans the head forward at full extension. Keep the
@@ -109,7 +126,11 @@ static func mount(m: Node3D,mode: String,_dt: float) -> void:
   c.align_weapon_to_cursor(c.pivot.to_global(butt(c)))
   axis = c.pivot.global_basis.x
   up = c.pivot.global_basis.y
- if ads>.001 and c.gun.weapon_id!="m1911" and c.gun.reload_left<=0 and mode not in ["sprint","kick"]: sight_head(m,c,pitch,ads,steep)
+ # Shouldered ready fire lays the head partly onto the stock; ADS completes it.
+ # The head follows the barrel pitch; the cheek share sets the bow and tilt.
+ var weld: float = cheek(c,calm)
+ var head_weight := lerpf(minf(1.0,weld*2.0),1.0,smoothstep(0.0,.15,ads))
+ if head_weight>.001 and c.gun.reload_left<=0 and c.gun.weapon_id!="m1911" and mode not in ["sprint","kick"]: aim_head(m,c,pitch,maxf(ads,weld),steep,head_weight)
  c.mount_player_position = c.stage.player.position
  var world_scale: float = m.rig.global_basis.get_scale().x
  var right_palm: float = world_scale*m._joint("r_hand").distance_to(m._joint("r_hand_anchor"))
@@ -150,6 +171,18 @@ static func inspection_look(m: Node3D,c: Node3D,weight: float) -> void:
  var partial: Transform3D = m.rig.get_bone_global_pose(m.indices.head)
  partial.basis = head.basis.slerp(look,weight)
  m.rig.set_bone_global_pose(m.indices.head,partial)
+
+# Blends the neck/head from the current pose toward the sight pose, so a
+# partial cheek weld and the ADS ramp have no one-frame jump of the head.
+static func aim_head(m: Node3D,c: Node3D,pitch: float,tilt: float,steep: float,weight: float) -> void:
+ var neck_index: int = m.indices.neck1
+ var head_index: int = m.indices.head
+ var neck_before: Quaternion = m.rig.get_bone_pose_rotation(neck_index)
+ var head_before: Quaternion = m.rig.get_bone_pose_rotation(head_index)
+ sight_head(m,c,pitch,tilt,steep)
+ if weight>=.999: return
+ m.rig.set_bone_pose_rotation(neck_index,neck_before.slerp(m.rig.get_bone_pose_rotation(neck_index),weight))
+ m.rig.set_bone_pose_rotation(head_index,head_before.slerp(m.rig.get_bone_pose_rotation(head_index),weight))
 
 static func sight_head(m: Node3D,c: Node3D,pitch: float,ads: float,steep: float) -> void:
  var head_index: int = m.indices.head

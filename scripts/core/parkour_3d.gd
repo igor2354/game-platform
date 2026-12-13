@@ -36,6 +36,9 @@ var hang_duration := 0.0
 var elapsed := 0.0
 var duration := 0.0
 var segment_duration := 0.0
+var vault_width := 0.0
+var vault_time := 0.0
+var previous_vault_time := 0.0
 var hang_time := 0.0
 var jump_was_held := true
 var climb_requested := false
@@ -265,6 +268,8 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   hang_time = hang_duration
   duration = (player.tuning.parkour_mantle_time if kind == "mantle" else player.tuning.parkour_vault_time)/player.motion_scale()
   if automatic: duration = player.tuning.sprint_auto_vault_time
+  vault_time = 0.0
+  previous_vault_time = 0.0
   waypoint = 0
   if not standing: _begin_segment()
   return true
@@ -293,7 +298,9 @@ func _vault_landing(automatic := false) -> Vector2:
    var ground := _ray(Vector2(landing_x,ledge.y-2),Vector2(landing_x,player.global_position.y+drop))
    if not _surface(ground) or ground.normal.y > -.85: return Vector2.INF
    var feet := Vector2(landing_x,ground.position.y-SKIN)
-   if _supported(feet) and _clear_at(feet): return feet
+   if _supported(feet) and _clear_at(feet):
+    vault_width = high
+    return feet
    return Vector2.INF
   previous = distance
   distance += 8
@@ -342,6 +349,10 @@ func tick(delta: float,held: bool,cancel_requested: bool,input_allowed: bool) ->
   if not climb_requested or hang_time > 0: return
   stage = "mantle"
  # Moving props/enemies can block a previously clear route: sweep every tick.
+ # Keep visual time continuous across the three eased collision sweeps.
+ if kind == "vault":
+  previous_vault_time = vault_time
+  vault_time = minf(duration,vault_time+delta)
  elapsed = minf(elapsed+delta,segment_duration)
  var weight := smoothstep(0,1,elapsed/segment_duration)
  var next := from.lerp(waypoints[waypoint],weight)
