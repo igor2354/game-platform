@@ -1,31 +1,24 @@
 class_name CoreMovementLevel
 extends Node2D
 
-@export var prologue_mode := false
 @export var hub_mode := false
-@export var prologue_version := 1
-const FOREST = preload("res://scripts/campaign/forest_prologue.gd")
-const FOREST_V2 = preload("res://scripts/campaign/forest_prologue_v2.gd")
 const LADDER = preload("res://scripts/core/ladder_geometry.gd")
-const PROLOGUE_START := FOREST.ORIGIN+Vector2(2*FOREST.UPM,0)
 var forest: Node2D
 var atmosphere_opacity := 0.0
 var laboratory_art: Node2D
 var fog_ceilings: Dictionary = {}
 
 func player_spawn() -> Vector2:
-	if prologue_mode and prologue_version == 2: return FOREST_V2.point(2,0)
-	return PROLOGUE_START if prologue_mode else SPAWN
+	return SPAWN
 
 func right_bound() -> float:
-	if prologue_mode and prologue_version == 2: return FOREST_V2.BOUNDS.end.x
-	return FOREST.BOUNDS.end.x if prologue_mode else WIDTH
+	return WIDTH
 
 func campaign_bounds() -> Rect2:
-	return FOREST_V2.BOUNDS if prologue_version == 2 else FOREST.BOUNDS
+	return Rect2(LEFT_BOUND,0,WIDTH-LEFT_BOUND,1200)
 
 func map_landmarks() -> Array[Dictionary]:
-	if prologue_mode:
+	if hub_mode:
 		return forest.map_landmarks() if forest else []
 	return [
 		{"id":"S","label":"Старт","position":SPAWN,"kind":"start"},
@@ -86,7 +79,7 @@ var slopes: Array[PackedVector2Array] = [
 
 func _ready() -> void:
 	# Keep the original two entries and their landings; add profile ladders nearby.
-	if not prologue_mode:
+	if not hub_mode:
 		floors[1].size.x = WIDTH-1160
 		# Local course dimensions for Sofia 1.00x (182.4 world units tall).
 		obstacles = [Rect2(560,630,110,130),Rect2(800,675,70,85)]
@@ -94,24 +87,6 @@ func _ready() -> void:
 		for i in side_ladders.size(): side_ladders[i].size.x = 51.3; side_ladders[i].position.x -= (51.3-LADDER.WIDTH)*.5
 		ladders.append_array(side_ladders)
 		obstacles.append_array(CoreIndoorLighting.SOLIDS)
-	if prologue_mode:
-		forest = FOREST_V2.new() if prologue_version == 2 else FOREST.new()
-		add_child(forest)
-		platforms.append_array(forest.platforms)
-		obstacles.append_array(forest.obstacles)
-		ladders.append_array(forest.ladders)
-		slopes.append_array(forest.terrain)
-		if prologue_version == 2:
-			var bounds := campaign_bounds()
-			_solid(Rect2(bounds.position.x-40,bounds.position.y,40,bounds.size.y),false)
-			get_child(-1).set_meta("surface_boundary",true)
-			_solid(Rect2(bounds.end.x,bounds.position.y,40,bounds.size.y),false)
-			get_child(-1).set_meta("surface_boundary",true)
-		else:
-			_solid(Rect2(FOREST.ORIGIN.x-40,-1500,40,3000),false)
-			get_child(-1).set_meta("surface_boundary",true)
-			_solid(Rect2(FOREST.BOUNDS.end.x,-1500,40,3000),false)
-			get_child(-1).set_meta("surface_boundary",true)
 	for rect in floors+obstacles: _solid(rect,false)
 	for rect in platforms:
 		solid_platforms.append_array(preload("res://scripts/core/platform_surfaces.gd").split(rect,ladders))
@@ -121,14 +96,14 @@ func _ready() -> void:
 		var body := StaticBody2D.new()
 		body.collision_layer = 1
 		body.collision_mask = 0
-		body.set_meta("terra_material",1 if prologue_mode else 3)
+		body.set_meta("terra_material",1 if hub_mode else 3)
 		var shape := CollisionPolygon2D.new()
 		shape.polygon = points
 		body.add_child(shape)
 		add_child(body)
 	_solid(Rect2(LEFT_BOUND-40,0,40,1200),false)
 	get_child(-1).set_meta("terra_boundary",true)
-	_solid(Rect2(BASE_WIDTH if prologue_mode else WIDTH,0,40,1200),false)
+	_solid(Rect2(BASE_WIDTH if hub_mode else WIDTH,0,40,1200),false)
 	get_child(-1).set_meta("terra_boundary",true)
 	var ramp := StaticBody2D.new()
 	var ramp_shape := CollisionPolygon2D.new()
@@ -141,7 +116,7 @@ func _ready() -> void:
 	physics_crate.position = Vector2(-560,FLOOR-170)
 	add_child(physics_crate)
 	ragdoll_mannequin = preload("res://scenes/core/ragdoll_mannequin.tscn").instantiate()
-	if not prologue_mode: ragdoll_mannequin.body_scale = CoreWorldUnits.REFERENCE_HEIGHT/94.0
+	if not hub_mode: ragdoll_mannequin.body_scale = CoreWorldUnits.REFERENCE_HEIGHT/94.0
 	ragdoll_mannequin.position = Vector2(-350,FLOOR)
 	add_child(ragdoll_mannequin)
 	for x in [-1810.0,-1680.0]:
@@ -196,7 +171,7 @@ func _ready() -> void:
 	hanging_target.position = Vector2(hanging_loads[0].position.x,FLOOR)
 	add_child(hanging_target)
 	enemies.append(hanging_target)
-	if not prologue_mode:
+	if not hub_mode:
 		indoor_lighting = CoreIndoorLighting.new()
 		indoor_lighting.name = "IndoorLightingTest"
 		add_child(indoor_lighting)
@@ -209,11 +184,7 @@ func _ready() -> void:
 		_add_transition_door("SpawnRightDoor",SPAWN_RIGHT_DOOR,FAR_RIGHT_DOOR,"К ПРАВОМУ КРАЮ")
 		_add_transition_door("FarLeftReturnDoor",FAR_LEFT_DOOR,SPAWN_LEFT_DOOR,"К СТАРТУ")
 		_add_transition_door("FarRightReturnDoor",FAR_RIGHT_DOOR,SPAWN_RIGHT_DOOR,"К СТАРТУ")
-	if prologue_mode and prologue_version == 2:
-		campaign_enemies = preload("res://scripts/campaign/prologue_v2_encounters.gd").populate(self)
-	elif prologue_mode:
-		campaign_enemies = preload("res://scripts/campaign/prologue1_r1_encounters.gd").populate(self)
-	if not prologue_mode:
+	if not hub_mode:
 		for enemy in enemies:
 			enemy.body_size *= CoreWorldUnits.LEGACY_SOFIA_SCALE
 			enemy._update_body_shape()
@@ -227,7 +198,7 @@ func _ready() -> void:
 	_install_terraforming()
 
 func _install_terraforming() -> void:
-	var terra := preload("res://scripts/campaign/prologue_terraforming.gd").new()
+	var terra := preload("res://scripts/campaign/surface_destruction_2d.gd").new()
 	terra.name = "Terraforming"
 	terra.level = self
 	add_child(terra)
@@ -274,10 +245,10 @@ func _solid(rect: Rect2,one_way: bool) -> void:
 func _draw() -> void:
 	if is_instance_valid(laboratory_art): return
 	# Destroyed panorama areas must not reveal the original blocking drawing.
-	if prologue_mode and is_instance_valid(forest) and not forest.debug_geometry:
+	if hub_mode and is_instance_valid(forest) and not forest.debug_geometry:
 		return
 	var grid_color := Color(Color("253039"),1.0-atmosphere_opacity*.95)
-	var test_right := BASE_WIDTH if prologue_mode else WIDTH
+	var test_right := BASE_WIDTH if hub_mode else WIDTH
 	for x in range(int(LEFT_BOUND),int(test_right)+1,64): draw_line(Vector2(x,180),Vector2(x,900),grid_color,1)
 	for y in range(192,901,64): draw_line(Vector2(LEFT_BOUND,y),Vector2(test_right,y),grid_color,1)
 	for rect in floors+solid_platforms+obstacles:
@@ -307,7 +278,7 @@ func _draw() -> void:
 	draw_string(font,Vector2(-1080,620),"Выстрел или захват — ragdoll · F8 — восстановить всё",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("a4b4ba"))
 	for i in slopes.size():
 		# Forest draws its own terrain; avoid an opaque duplicate over the approved backdrop.
-		if prologue_mode and i >= slopes.size()-forest.terrain.size(): continue
+		if hub_mode and i >= slopes.size()-forest.terrain.size(): continue
 		var points := slopes[i]
 		draw_colored_polygon(points,Color("43525b"))
 		for edge in 3: draw_line(points[edge],points[edge+1],Color("81c6a7"),3)

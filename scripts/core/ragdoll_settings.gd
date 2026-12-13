@@ -91,7 +91,7 @@ func load_saved(path := SAVE_PATH) -> Error:
 	if result != OK: return result
 	var values := {}
 	for key in as_dictionary(): values[key] = config.get_value("ragdoll",key,get(key))
-	for entry in SWITCHES: values[entry[0]] = config.get_value("ragdoll",entry[0],true)
+	for entry in SWITCHES: values[entry[0]] = config.get_value("ragdoll",entry[0],get(entry[0]))
 	apply_values(values)
 	return OK
 func as_text() -> String:

@@ -1,7 +1,15 @@
 extends RefCounted
-## Collision-driven traversal. Artwork/animation can later follow stage/progress.
+## Collision-driven traversal. The player rig follows stage and progress.
 const SURFACES := 1 | 8
 const SKIN := 0.3
+const RUN_GRAB_MIN_RISE := 1.35
+const RUN_GRAB_MAX_RISE := 2.08
+const RUN_GRAB_HANG_SECONDS := .36
+const STANDING_GRAB_MIN_RISE := 1.65
+const STANDING_GRAB_MAX_RISE := 2.08
+const STANDING_GRAB_MAX_SPEED := .65
+const STANDING_LEAP_SECONDS := .48
+const STANDING_TAKEOFF := .56
 var player: RefCounted
 var active := false
 var kind := ""
@@ -15,6 +23,16 @@ var destination := Vector2.ZERO
 var waypoints := PackedVector2Array()
 var waypoint := 0
 var from := Vector2.ZERO
+var entry_feet := Vector2.ZERO
+var entry_grounded := false
+var running_launch := Vector2.ZERO
+var running_target := Vector2.INF
+var running_direction := 0.0
+var running_grab := false
+var standing_grab := false
+var standing_launch := Vector2.ZERO
+var standing_leap_time := 0.0
+var hang_duration := 0.0
 var elapsed := 0.0
 var duration := 0.0
 var segment_duration := 0.0
@@ -30,6 +48,9 @@ func _init(actor: RefCounted) -> void:
 
 func cancel(delay := true) -> void:
  active = false
+ clear_running_jump()
+ standing_grab = false
+ standing_leap_time = 0.0
  stage = ""
  progress = 0
  source = null
@@ -93,6 +114,40 @@ func _uneven_landing(edge_x: float, top_y: float, feet_y: float, max_height: flo
    var feet := Vector2(x, y-lift)
    if _clear_at(feet): return feet
  return Vector2.INF
+
+func clear_running_jump() -> void:
+ running_target = Vector2.INF
+ running_grab = false
+ running_direction = 0.0
+
+func begin_running_jump(axis: float) -> void:
+ clear_running_jump()
+ if not player.tuning.parkour_enabled or is_zero_approx(axis):
+  return
+ var metres: float = player.actor.U
+ var speed: float = player.velocity.x*signf(axis)/metres
+ if speed<maxf(1.05,player.actor.value("run_speed")*.58): return
+ var feet: Vector2 = player.global_position
+ var reach: float = player.world_radius()+player.motion_value("parkour_reach")
+ var flight: float = 2.0*player.actor.value("jump_speed")/maxf(.01,player.actor.value("gravity"))
+ var travel := clampf(speed*clampf(flight,.25,.92),.65,3.3)*metres
+ var forward := signf(axis)
+ var nearest := Vector2.INF
+ for height in [1.18,1.34,1.52]:
+  var origin := feet-Vector2(0,height*metres)
+  var wall := _ray(origin,origin+Vector2(forward*(reach+travel),0))
+  if not _surface(wall) or wall.normal.x*forward>-.75: continue
+  var x: float = wall.position.x
+  if absf(x-feet.x)<=reach or absf(x-feet.x)>=absf(nearest.x-feet.x): continue
+  var top := _ray(Vector2(x+forward*2,feet.y-(RUN_GRAB_MAX_RISE+.02)*metres),Vector2(x+forward*2,feet.y-(RUN_GRAB_MIN_RISE-.02)*metres))
+  if not _surface(top) or top.collider!=wall.collider or top.normal.y>-.85: continue
+  var landing := Vector2(x+forward*(player.world_radius()+3),top.position.y-SKIN)
+  if not _supported(landing) or not _clear_at(landing): continue
+  nearest = Vector2(x,top.position.y)
+ if nearest==Vector2.INF: return
+ running_launch = feet
+ running_target = nearest
+ running_direction = forward
 
 func try_sprint(axis: float) -> bool:
  if not player.tuning.sprint_auto_parkour_enabled or not player.is_on_floor() or not player._can_sprint(axis): return false
@@ -167,12 +222,30 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   var up := Vector2(start.x,minf(ledge.y,destination.y)-player.motion_value("parkour_clearance")) if held_move else Vector2(start.x,ledge.y-player.motion_value("parkour_clearance"))
   var across := Vector2(destination.x,up.y)
   if not _clear_segment(start,up) or not _clear_segment(up,across) or not _clear_segment(across,destination): continue
+  var rise: float = height/player.actor.U
+  var standing: bool = kind=="mantle" and not automatic and player.is_on_floor() and player.jump_buffer>0 \
+   and player.tuning.jump_enabled and absf(player.velocity.x)<=STANDING_GRAB_MAX_SPEED*player.actor.U \
+   and rise>=STANDING_GRAB_MIN_RISE and rise<=STANDING_GRAB_MAX_RISE
+  if standing:
+   var hang_feet := Vector2(start.x,maxf(up.y,feet.y-(rise-1.54)*player.actor.U))
+   if _clear_segment(feet,hang_feet) and _clear_segment(hang_feet,up):
+    start = hang_feet
+   else: standing = false
   # Searching must not repeatedly stand up a crouching actor away from edges.
   if not player._try_stand(): continue
   waypoints = PackedVector2Array([up,across,destination])
+  running_grab = kind=="mantle" and not automatic and not player.is_on_floor() and running_target.is_finite() \
+   and direction==running_direction and ledge.distance_to(running_target)<player.actor.U*.18
   sprint_assist = automatic
   entry_speed = absf(player.velocity.x)
-  player.move_and_collide(start-feet)
+  entry_grounded = player.is_on_floor()
+  # A high ledge can become reachable only after an ordinary jump has begun.
+  # Continue the authored standing clip at contact without replaying takeoff.
+  standing_grab = standing or (kind=="mantle" and not entry_grounded and not running_grab)
+  standing_launch = feet
+  standing_leap_time = 0.0
+  if not standing: player.move_and_collide(start-feet)
+  entry_feet = start if standing else player.global_position
   player.velocity = Vector2.ZERO
   player.ground_speed = 0
   player.ground_acceleration = 0
@@ -182,15 +255,18 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   player.walking = false
   player.weapon.cancel_reload()
   active = true
-  stage = "ledge_hang" if kind == "mantle" and not automatic and not held_move else kind
+  stage = "ledge_hang" if running_grab or standing_grab or (kind=="mantle" and not automatic and not held_move) else kind
+  if standing: stage = "ledge_jump"
   progress = 0
   jump_was_held = true
   climb_requested = false
-  hang_time = player.tuning.parkour_hang_time if kind == "mantle" else 0.0
+  hang_duration = player.tuning.parkour_hang_time if kind=="mantle" else 0.0
+  if running_grab: hang_duration = maxf(hang_duration,RUN_GRAB_HANG_SECONDS)
+  hang_time = hang_duration
   duration = (player.tuning.parkour_mantle_time if kind == "mantle" else player.tuning.parkour_vault_time)/player.motion_scale()
   if automatic: duration = player.tuning.sprint_auto_vault_time
   waypoint = 0
-  _begin_segment()
+  if not standing: _begin_segment()
   return true
  source = null
  return false
@@ -245,10 +321,23 @@ func tick(delta: float,held: bool,cancel_requested: bool,input_allowed: bool) ->
   # A held Jump must not immediately catch the same ledge after dropping.
   jump_rearm_required = held
   return
+ if stage == "ledge_jump":
+  climb_requested = climb_requested or jump_pressed
+  standing_leap_time = minf(standing_leap_time+delta,STANDING_LEAP_SECONDS)
+  progress = standing_leap_time/STANDING_LEAP_SECONDS
+  var next := standing_launch.lerp(entry_feet,smoothstep(STANDING_TAKEOFF,1.0,progress))
+  if player.move_and_collide(next-player.global_position):
+   cancel()
+   jump_rearm_required = held
+  elif progress>=1.0:
+   stage = "ledge_hang"
+   progress = 0.0
+   _begin_segment()
+  return
  if stage == "ledge_hang":
   hang_time = maxf(0,hang_time-delta)
   var axis := Input.get_axis("core_left","core_right")
-  if jump_pressed or (held and player.tuning.parkour_hold_move_enabled and signf(axis) == direction):
+  if jump_pressed or (not running_grab and held and player.tuning.parkour_hold_move_enabled and signf(axis)==direction):
    climb_requested = true
   if not climb_requested or hang_time > 0: return
   stage = "mantle"

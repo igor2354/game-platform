@@ -2,7 +2,7 @@ extends SceneTree
 var lab: CoreMovementLab
 var checks := 0
 var failures := 0
-var directory := "/private/tmp/grenade-settings-%d" % OS.get_process_id()
+var directory := (OS.get_environment("TEMP") if OS.has_feature("windows") else "/private/tmp").path_join("grenade-settings-%d" % OS.get_process_id())
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool,message: String) -> void:
 	checks += 1
@@ -28,8 +28,8 @@ func run() -> void:
 	await frames(8)
 	var profile := lab.ragdoll_settings
 	var ui := lab.ragdoll_overlay
-	check(ui.groups == ["Манекен","Взрывы","Бочки","Подвесные грузы","Гранаты","Ударная волна"] and ui.rows.size() == 78 and profile.as_dictionary().size() == 100,"physics preserves previous pages and adds grenade and shockwave controls")
-	check(ui.feature_toggles.has("grenades_enabled") and ui.feature_toggles.has("grenade_trajectory_enabled") and ui.feature_toggles.has("grenade_impact_enabled") and ui.feature_toggles.has("explosion_ragdoll_enabled"),"grenades, trajectory, direct hit and ragdoll have separate switches")
+	check(ui.groups == ["Манекен","Взрывы","Бочки","Подвесные грузы","Гранаты","Ударная волна"] and ui.rows.size() == 78 and profile.as_dictionary().size() == 101,"physics preserves previous pages and adds grenade and shockwave controls")
+	check(ui.feature_toggles.has("grenades_enabled") and ui.feature_toggles.has("grenades_infinite") and ui.feature_toggles.has("grenade_trajectory_enabled") and ui.feature_toggles.has("grenade_impact_enabled") and ui.feature_toggles.has("explosion_ragdoll_enabled"),"grenades, infinite stock, trajectory, direct hit and ragdoll have separate switches")
 	lab.developer_mode.set_enabled(true)
 	lab.developer_mode.show_section(CoreDeveloperMode.Section.PHYSICS)
 	ui.tabs.current_tab = 4
@@ -84,7 +84,7 @@ func run() -> void:
 	var config := ConfigFile.new()
 	config.set_value("ragdoll","muscle_tension",.8)
 	config.save(directory+"/old.cfg")
-	check(loaded.load_saved(directory+"/old.cfg") == OK and loaded.muscle_tension == .8 and loaded.grenades_enabled,"old mannequin CFG remains usable")
+	check(loaded.load_saved(directory+"/old.cfg") == OK and loaded.muscle_tension == .8 and loaded.grenades_enabled and not loaded.grenades_infinite,"old mannequin CFG remains usable with finite stock")
 	profile.apply_values({"grenade_fuse":NAN,"grenade_bounce":4,"grenade_max_speed":-9})
 	check(profile.grenade_fuse == 4 and profile.grenade_bounce == 1 and profile.grenade_max_speed == 100,"invalid numeric settings are rejected or clamped")
 	paused = false

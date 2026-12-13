@@ -7,6 +7,8 @@ const FOG = preload("res://scripts/core/fog_parameters.gd")
 
 const SAVE_PATH := "user://core_camera.cfg"
 const SWITCHES := [
+ ["camera_cutaway_3d","3D: скрывать заслоняющий блокинг","Камера","Вырезает визуальную область перед героем. Коллизии остаются."],
+ ["player_shadow_3d","3D: тень под героем","Камера","Мягкая контактная тень на ближайшей опоре; с высотой ослабевает."],
 	["p1_night_enabled", "Ночной фон · экраны 1–2", "Пролог 1 · Фон", "Ночной лес закреплён на уровне. Камера просматривает его; листья, вода, небо и пожар продолжают анимироваться."],
 	["p1_night_wind_enabled", "Листья: анимация", "Пролог 1 · Фон", "Колебания листвы; стволы и ветви неподвижны. Выключение сохраняет силу и темп."],
 	["p1_night_clouds_enabled", "Облака: анимация", "Пролог 1 · Фон", "Движение облаков; луна остаётся неподвижной. Выключение сохраняет силу и темп."],
@@ -16,6 +18,7 @@ const SWITCHES := [
 	["blocking_overlay_enabled", "Блокинг поверх окружения", "Визуал", "Бирюзовый контур — реальные неподвижные коллизии; жёлтый — зоны лестниц и односторонние платформы. Заливка регулируется ниже. Не меняет физику и не включает остальную отладку F1."],
 	["player_scale_enabled", "Изменять общий размер героя", "Размер героя", "Равномерно меняет тело, оружие, коллизии и параметры движения. Базовые числа профиля сохраняются; уровень и камера прежние. Под тесным потолком или во время падения изменение ждёт безопасного места."],
 	["camera_enabled", "Слежение камеры включено", "Камера", "Выключено: камера остаётся на месте. Настройки сохраняются до повторного включения."],
+	["camera_follow_ragdoll", "Следить за рэгдоллом игрока", "Камера", "При физическом падении камера следует за тазом модели, в том числе после ударной волны и смерти."],
 	["vertical_frame_enabled", "Перевод высоты только у края кадра", "Камера", "Высота кадра сохраняется на небольших перепадах и прыжках. При подходе к верхнему/нижнему краю камера плавно переводится и остаётся на новой высоте. Выключение возвращает непрерывное слежение."],
 	["map_enabled", "Карта уровня включена", "Визуал", "Выключено: карта не открывается по M. Схема строится по геометрии уровня и сохраняет настройки отображения."],
 	["visual_enabled", "Эффекты героя включены", "Визуал", "Отключает блюр и сглаживание героя, сохраняя их настройки."],
@@ -29,9 +32,11 @@ const SWITCHES := [
 	["forest_clouds_enabled", "Движение облаков", "Окружение", "Мягкая деформация неба; луна остаётся неподвижной."],
 	["forest_smoke_enabled", "Движение дыма", "Окружение", "Завихрения трёх нарисованных столбов дыма."],
 	["forest_fire_enabled", "Мерцание пожаров", "Окружение", "Подвижность и нерегулярная яркость огня в дальнем городе."],
-	["forest_water_enabled", "Рябь и блики ручья", "Окружение", "Локальная анимация нарисованной воды. Игровой физики воды не добавляет."]
+	["forest_water_enabled", "Рябь и блики ручья", "Окружение", "Локальная анимация нарисованной воды. Игровой физики воды не добавляет."],
+	["hud_ammo_memory_enabled","Память магазина","HUD","После проверки R персонаж теряет счёт при слишком быстром темпе или большом числе выстрелов из ёмкого магазина."],
 ] + FOG.SWITCHES + HUD.SWITCHES
 @export var camera_enabled := true
+@export var camera_follow_ragdoll := true
 @export var fog_enabled := true
 @export var fog_interiors := true
 @export var fog_auto_interiors := true
@@ -70,7 +75,20 @@ const SWITCHES := [
 @export var forest_water_enabled := true
 
 # Offset and look-ahead use screen pixels, so zoom keeps the chosen framing.
+@export var camera_cutaway_3d := true
+@export var camera_roof_adapt_3d := true
+@export var player_shadow_3d := true
+@export var camera_yaw_3d := 7.0
+@export var camera_close_zoom_3d := 1.55
+@export var camera_pitch_3d := 9.0
+@export var camera_distance_3d := 24.0
+@export var camera_cutaway_radius_3d := 1.6
+@export var player_shadow_opacity_3d := .45
 const PARAMS := [
+ ["camera_close_zoom_3d","3D: приближение ближнего ракурса",1.2,2.0,.05,"×","Камера"],
+ ["camera_distance_3d","3D: расстояние камеры",16.0,45.0,1.0,"м","Камера"],
+ ["camera_cutaway_radius_3d","3D: область видимости героя",1.0,3.0,.1,"м","Камера"],
+ ["player_shadow_opacity_3d","3D: плотность тени героя",0.0,.8,.05,"×","Камера"],
 	["p1_night_wind_strength","Листья: сила",0.0,3.0,.05,"×","Пролог 1 · Фон"],
 	["p1_night_wind_speed","Листья: темп",0.0,3.0,.05,"×","Пролог 1 · Фон"],
 	["p1_night_clouds_strength","Облака: сила",0.0,3.0,.05,"×","Пролог 1 · Фон"],
@@ -118,7 +136,10 @@ const PARAMS := [
 	["forest_fire_strength","Пожары: сила мерцания",0.0,3.0,.05,"×","Окружение"],
 	["forest_fire_speed","Пожары: темп",0.0,3.0,.05,"×","Окружение"],
 	["forest_water_strength","Вода: сила ряби",0.0,3.0,.05,"×","Окружение"],
-	["forest_water_speed","Вода: темп",0.0,3.0,.05,"×","Окружение"]
+	["forest_water_speed","Вода: темп",0.0,3.0,.05,"×","Окружение"],
+	["hud_ammo_memory_rpm","Память магазина · порог темпа",60,1200,5,"выстр./мин","HUD"],
+	["hud_ammo_memory_intervals","Память магазина · быстрых интервалов подряд",1,10,1,"","HUD"],
+	["hud_ammo_memory_rounds","Память магазина · предел счёта",15,200,1,"патронов","HUD"],
 ] + FOG.PARAMS + HUD.PARAMS
 @export var hud_enabled := true
 @export var hud_telemetry_enabled := false
@@ -139,6 +160,10 @@ const PARAMS := [
 @export var hud_ammo_x := 0.98
 @export var hud_ammo_y := 0.98
 @export var hud_ammo_scale := 1.0
+@export var hud_ammo_memory_enabled := true
+@export var hud_ammo_memory_rpm := 360.0
+@export var hud_ammo_memory_intervals := 3.0
+@export var hud_ammo_memory_rounds := 60.0
 @export var hud_grenades_visible := true
 @export var hud_grenades_x := 0.5
 @export var hud_grenades_y := 0.98
@@ -147,6 +172,10 @@ const PARAMS := [
 @export var hud_gadgets_x := 0.5
 @export var hud_gadgets_y := 0.86
 @export var hud_gadgets_scale := 1.0
+@export var hud_bullet_time_visible := true
+@export var hud_bullet_time_x := .5
+@export var hud_bullet_time_y := .12
+@export var hud_bullet_time_scale := 1.0
 
 @export var zoom := 1.0
 @export var offset_x := 0.0
@@ -211,6 +240,7 @@ const PARAMS := [
 @export var p1_night_water_strength := 1.0
 @export var p1_night_water_speed := 1.0
 const LEGACY_SKIN_KEYS = ["deform_skin_enabled","sofia_cels_enabled","deform_pose_smoothing","deform_joint_volume","sofia_cel_correction"]
+const LEGACY_3D_ANGLE_KEYS = ["camera_roof_adapt_3d","camera_yaw_3d","camera_pitch_3d"]
 
 func framing_values() -> Dictionary:
 	return {"zoom":zoom,"offset_x":offset_x,"offset_y":offset_y,"look_ahead":look_ahead,"follow_speed":follow_speed,"limit_to_level":limit_to_level,"camera_enabled":camera_enabled,"vertical_frame_enabled":vertical_frame_enabled,"vertical_frame_top":vertical_frame_top,"vertical_frame_bottom":vertical_frame_bottom}
@@ -219,10 +249,10 @@ func as_dictionary() -> Dictionary:
 	var values := {"scale_basis_version":2,"limit_to_level":limit_to_level,"character_linear_filter":character_linear_filter,"deform_mesh_debug":deform_mesh_debug}
 	for entry in SWITCHES: values[entry[0]] = get(entry[0])
 	for param in PARAMS: values[param[0]] = get(param[0])
-	for key in LEGACY_SKIN_KEYS: values[key] = get(key)
+	for key in LEGACY_SKIN_KEYS+LEGACY_3D_ANGLE_KEYS: values[key] = get(key)
 	return values
 func apply_values(values: Dictionary) -> void:
-	for key in LEGACY_SKIN_KEYS:
+	for key in LEGACY_SKIN_KEYS+LEGACY_3D_ANGLE_KEYS:
 		if typeof(values.get(key)) == typeof(get(key)): set(key,values[key])
 	for entry in SWITCHES:
 		if values.get(entry[0]) is bool: set(entry[0],values[entry[0]])

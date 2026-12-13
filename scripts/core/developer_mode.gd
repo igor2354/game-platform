@@ -274,7 +274,7 @@ func _refresh_pages() -> void:
 	for i in lab._ui_overlays().size():
 		var overlay: CoreMovementOverlay = lab._ui_overlays()[i]
 		overlay.visible = enabled and OVERLAY_SECTIONS[i] == current_section
-		if current_section == Section.PLAYER: overlay.visible = overlay.visible and i == PLAYER_OVERLAYS[current_player_tab]
+		if current_section == Section.PLAYER: overlay.visible = overlay.visible and current_player_tab < PLAYER_OVERLAYS.size() and i == PLAYER_OVERLAYS[current_player_tab]
 		overlay.panel.visible = overlay.visible
 		if overlay.visible: overlay._sync()
 	tools_page.visible = enabled and current_section == Section.TESTING

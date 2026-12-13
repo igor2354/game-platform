@@ -1,6 +1,6 @@
 extends Sprite2D
-## Genesis9 retains its rest lengths. The 2D controller supplies screen-space targets.
-const ASSET = preload("res://resources/core/player_mannequin_3d/PlayerMannequin.glb")
+## Sofia retains her rest lengths. The 2D controller supplies screen-space targets.
+const ASSET = preload("res://resources/core/sofia_3d/Sofia.glb")
 const UNITS_PER_METER := 63.42 / 1.61
 const VIEW_HEIGHT := 2.5
 const CAMERA_HEIGHT := .85
@@ -24,11 +24,7 @@ func _ready() -> void:
 	viewport.add_child(stage)
 	model = ASSET.instantiate()
 	stage.add_child(model)
-	var mannequin_material := StandardMaterial3D.new()
-	mannequin_material.albedo_color = Color("#8d8986")
-	mannequin_material.roughness = .88
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		mesh.material_override = mannequin_material
 		# Imported mesh bounds describe the unskinned coordinates of this GLB.
 		mesh.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
 	rig = model.find_children("*", "Skeleton3D", true, false)[0]

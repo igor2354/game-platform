@@ -1,5 +1,6 @@
 extends Node2D
 const BEAM = preload("res://scripts/core/aim_beam.gd")
+const SPREAD = preload("res://scripts/core/bullet_spread_3d.gd")
 var combat: Node3D
 var marker_left := 0.0
 var kill_marker_left := 0.0
@@ -15,6 +16,7 @@ var beam_physics_frame := -1
 var beam_origin_cache := Vector3.INF
 var beam_axis_cache := Vector3.INF
 var beam_spread_cache := -1.0
+var beam_direction := Vector3.RIGHT
 func _ready() -> void:
  process_priority = 20
  set_physics_process(false)
@@ -41,7 +43,7 @@ func on_impact(_hit: Dictionary,_direction: Vector3,_damage: float,target_hit: b
   killed = true
 func allowed() -> bool:
  var player = combat.stage.player
- return combat.cursor_active and not combat.stage.paused and combat.gun.tuning.weapon_enabled and combat.pivot.visible and combat.gun.reload_left<=0 and player.health>0 and not player.sprinting and (combat.gun.firing or combat.stance_calm<.01 or combat.gun.weapon_id!="stg44")
+ return combat.cursor_active and not combat.stage.paused and not combat.holstered and combat.holster_blend<=.01 and combat.gun.tuning.weapon_enabled and combat.pivot.visible and combat.gun.reload_left<=0 and not combat.inspection.active() and player.health>0 and player.visual_mode not in ["run","sprint"] and (combat.gun.firing or combat.stance_calm<.01)
 func hit(a: Vector3,b: Vector3) -> Dictionary:
  ray.from = a
  ray.to = b
@@ -58,7 +60,8 @@ func _physics_process(_dt: float) -> void:
  var count: int = BEAM.SEGMENTS if half_angle>.000001 else 0
  for i in count+1:
   var angle := lerpf(-half_angle,half_angle,float(i)/count) if count else 0.0
-  var target: Vector3 = origin+combat.shot_direction().rotated(Vector3.BACK,angle)*reach
+  var axis := (beam_direction+SPREAD.vertical_axis(beam_direction)*tan(angle)).normalized() if combat.gun.tuning.spread_3d_enabled else beam_direction.rotated(Vector3.BACK,angle)
+  var target: Vector3 = origin+axis*reach
   var result := hit(origin,target)
   beam_points.append(result.position if not result.is_empty() else target)
 func _process(dt: float) -> void:
@@ -68,12 +71,14 @@ func _process(dt: float) -> void:
  if not allowed() or not combat.gun.tuning.aim_beam_enabled:
   beam_points.clear()
   beam_physics_frame = -1
- elif beam_physics_frame!=Engine.get_physics_frames() or beam_origin_cache!=current_origin or beam_axis_cache!=combat.shot_direction() or beam_spread_cache!=spread:
-  _physics_process(0)
-  beam_physics_frame = Engine.get_physics_frames()
-  beam_origin_cache = current_origin
-  beam_axis_cache = combat.shot_direction()
-  beam_spread_cache = spread
+ else:
+  beam_direction = combat.shot_direction()
+  if beam_physics_frame!=Engine.get_physics_frames() or beam_origin_cache!=current_origin or beam_axis_cache!=beam_direction or beam_spread_cache!=spread:
+   _physics_process(0)
+   beam_physics_frame = Engine.get_physics_frames()
+   beam_origin_cache = current_origin
+   beam_axis_cache = beam_direction
+   beam_spread_cache = spread
  if not combat.stage.paused:
   marker_left = maxf(0,marker_left-dt)
   kill_marker_left = maxf(0,kill_marker_left-dt)
@@ -83,6 +88,7 @@ func _draw() -> void:
  if combat.cursor_active and not combat.gun.tuning.hide_cursor_in_game:
   draw_colored_polygon(PackedVector2Array([point,point+Vector2(5,13),point+Vector2(8,8),point+Vector2(13,6)]),Color.WHITE)
  if not allowed(): return
+ if combat.gun.tuning.spread_3d_enabled and combat.gun.tuning.spread_cone_debug_3d: draw_spread_cone()
  if combat.gun.tuning.aim_beam_enabled:
   draw_beam()
   return
@@ -103,6 +109,28 @@ func _draw() -> void:
   for direction in [Vector2(1,1),Vector2(-1,1),Vector2(1,-1),Vector2(-1,-1)]: draw_line(point+direction*5,point+direction*13,kill_color,3)
   draw_arc(point,19+(1-kill_marker_left/.32)*10,0,TAU,32,kill_color,1.5)
   draw_string(ThemeDB.fallback_font,point+Vector2(21,-19),"УБИТ",HORIZONTAL_ALIGNMENT_LEFT,-1,16,kill_color)
+
+func draw_spread_cone() -> void:
+ var camera: Camera3D = combat.stage.camera
+ var gun = combat.gun
+ var start: Vector3 = combat.pivot.to_global(combat.muzzle)
+ var direction: Vector3 = combat.shot_direction()
+ var height_axis := SPREAD.vertical_axis(direction)
+ var depth_axis := direction.cross(height_axis).normalized()
+ var center := start+direction*6.0
+ var vertical := deg_to_rad(gun.spread_degrees())
+ var depth := deg_to_rad(SPREAD.depth_degrees(gun.spread_degrees(),gun.tuning,gun.depth_spread_multiplier()))
+ var base := PackedVector2Array()
+ var color := Color(.36,.82,.92,.68)
+ for i in 25:
+  var angle := TAU*i/24
+  var point := center+(height_axis*sin(angle)*tan(vertical)+depth_axis*cos(angle)*tan(depth))*6.0
+  var screen := camera.unproject_position(point)
+  base.append(screen)
+  if i%6==0: draw_line(camera.unproject_position(start),screen,color,1.0)
+ draw_polyline(base,color,1.0)
+ var label := "Глубина ±%.1f° · попадания %d/%d · отклонение %.1f° / %.1f°" % [rad_to_deg(depth),gun.rounds_on_target,gun.shots_fired,gun.spread_sum/maxi(1,gun.shots_fired),gun.spread_peak]
+ draw_string(ThemeDB.fallback_font,camera.unproject_position(center)+Vector2(8,-14),label,HORIZONTAL_ALIGNMENT_LEFT,-1,14,color)
 func draw_beam() -> void:
  if beam_points.is_empty(): return
  var camera: Camera3D = combat.stage.camera

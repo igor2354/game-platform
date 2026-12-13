@@ -41,7 +41,7 @@ func _try_stand() -> bool:
 func _can_sprint(axis: float) -> bool:
  return actor.tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and not actor.exhausted and not actor.weapon_busy and axis != 0 and not actor.crouching
 func move_and_collide(motion: Vector2): return actor.move_and_collide(Vector3(motion.x,-motion.y,0)/actor.U)
-func move_and_slide() -> void: actor.move_and_slide()
+func move_and_slide() -> void: actor.advance_motion()
 func apply_floor_snap() -> void: actor.apply_floor_snap()
 var climbing:
  get: return actor.climbing

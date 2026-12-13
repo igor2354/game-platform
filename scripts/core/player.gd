@@ -162,6 +162,7 @@ var slide_speed := 0.0
 var slides := 0
 var slide_hits := 0
 var crouch_held := false
+var slide_held := false
 var slide_hit_enemies := {}
 var slide_rng := RandomNumberGenerator.new()
 
@@ -525,7 +526,11 @@ func _physics_process(delta: float) -> void:
 	_update_push_contact(axis,delta,input_allowed)
 	weapon.update_state(delta,input_allowed)
 	var crouch_pressed := Input.is_action_pressed("core_crouch")
-	var slide_requested := input_allowed and crouch_pressed and not crouch_held and slide_available(axis)
+	var assigned_slide := preload("res://scripts/ui/control_bindings.gd").has_binding("core_slide")
+	var slide_down := Input.is_action_pressed("core_slide")
+	var slide_pressed := slide_down and not slide_held if assigned_slide else crouch_pressed and not crouch_held
+	slide_held = slide_down
+	var slide_requested := input_allowed and slide_pressed and slide_available(axis)
 	crouch_held = crouch_pressed
 	if not pushing and slide_left <= 0 and not slide_requested: _update_crouch(crouch_pressed if input_allowed else crouching)
 	ladder_lock = maxf(0,ladder_lock-delta)

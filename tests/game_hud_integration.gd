@@ -26,7 +26,7 @@ func run():
  root.add_child(menu)
  await frames()
  var export_path:=directory.path_join("hud.json")
- for route in ["native_polygon","legacy_polygon","prologue","prologue_v2","terra","hub"]:
+ for route in ["native_polygon","legacy_polygon","hub"]:
   menu.selected_level=route
   menu.launch(route not in ["native_polygon","legacy_polygon"],route=="legacy_polygon")
   await frames(4)
@@ -39,7 +39,14 @@ func run():
   else: paused=true
   hud._process(0)
   check(hud.blocks.values().all(func(p): return p.size.y<=110),"compact block heights "+route)
-  check(hud.blocks.size()==6 and hud.texts.size()==6,"six shared blocks "+route)
+  var block_count := 7 if native else 6
+  check(hud.blocks.size()==block_count and hud.texts.size()==block_count,"expected HUD blocks "+route)
+  if native:
+   check(not hud.blocks.bullet_time.visible,"Bullet Time is hidden before activation "+route)
+   stage.bullet_time.resource *= .5
+   hud._process(0)
+   check(hud.blocks.bullet_time.visible and is_equal_approx(hud.bars.bullet_time.value,.5),"HUD reflects recovering Bullet Time "+route)
+   stage.bullet_time.resource = stage.bullet_time.resource_max
   check(not stage.camera_settings.hud_telemetry_enabled and hud.telemetry_nodes.all(func(n): return not n.visible),"telemetry off by default "+route)
   dev.toggle_debug()
   await frames()
@@ -68,6 +75,7 @@ func run():
   else: paused=false
   await key(KEY_H)
   check(hud.editing and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"H opens movable HUD "+route)
+  if native: check(hud.blocks.bullet_time.visible,"editor previews the Bullet Time bar "+route)
   var before: Vector2=stage.player.position if not native else Vector2(stage.player.position.x,stage.player.position.y)
   Input.action_press("core_right")
   for i in 4: await physics_frame
@@ -113,6 +121,15 @@ func run():
   menu.return_to_menu()
   paused=false
   await frames()
+ menu.selected_level="village"
+ menu.launch(true)
+ await frames(4)
+ var village=menu.game
+ village.bullet_time.resource *= .5
+ village.game_hud._process(0)
+ check(village.game_hud.blocks.bullet_time.visible,"campaign village displays recovering Bullet Time")
+ menu.return_to_menu()
+ await frames()
  # Saved settings are loaded on a fresh launch, not only kept in memory.
  menu.load_user_settings=true
  menu.launch(false)

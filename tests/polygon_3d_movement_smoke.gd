@@ -60,6 +60,10 @@ func run() -> void:
  check(player.crouching and player.capsule.height<player.height,"crouch")
  Input.action_release("core_crouch")
  await frames(3)
+ check(player.crouching,"crouch stays latched after key release")
+ Input.action_press("core_crouch")
+ await frames(3)
+ Input.action_release("core_crouch")
  check(not player.crouching,"stand")
  for rect in scene.geometry.ladder_rects:
   place(rect.get_center().x)

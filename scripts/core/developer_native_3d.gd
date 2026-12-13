@@ -17,6 +17,8 @@ var fog_readout: Label
 var dialog: FileDialog
 var settings_dialog_open := false
 var dialog_exporting := false
+var bullet_page: Control
+var damage_page: Control
 var dialog_was_paused := false
 var suppress_mouse_until_release := true
 var debug_view: Node3D
@@ -37,6 +39,14 @@ func _ready() -> void:
  health_overlay = _view(player.tuning,movement_overlay,["Здоровье"],CoreMovementSettings.PARAMS,layer)
  particle_overlay = _view(player.tuning,movement_overlay,["Частицы и эффекты"],CoreMovementSettings.PARAMS,layer)
  fog_overlay = _view(stage.camera_settings,camera_overlay,CoreCameraSettings.FOG.GROUPS.duplicate(),CoreCameraSettings.FOG.PARAMS,layer)
+ fog_of_war = stage.fog_of_war
+ var diagnostics = fog_overlay.tabs.get_tab_control(fog_overlay.groups.find("Диагностика")).get_child(0)
+ fog_readout = Label.new()
+ diagnostics.add_child(fog_readout)
+ var clear_fog := Button.new()
+ clear_fog.text = "Очистить разведку"
+ clear_fog.pressed.connect(fog_of_war.reset)
+ diagnostics.add_child(clear_fog)
  for overlay in _ui_overlays():
   overlay.hosted = true
   overlay.export_requested.connect(_open_settings_dialog.bind(true))
@@ -52,6 +62,16 @@ func _ready() -> void:
  developer_mode = CoreDeveloperMode.new()
  developer_mode.lab = self
  layer.add_child(developer_mode)
+ bullet_page = preload("res://scripts/core/bullet_time_panel_3d.gd").new()
+ bullet_page.name = "Замедление времени 3D"
+ bullet_page.manager = stage.bullet_time
+ bullet_page.settings_path = stage.bullet_time_settings_path
+ developer_mode.player_tabs.add_child(bullet_page)
+ damage_page = preload("res://scripts/core/anatomical_damage_panel_3d.gd").new()
+ damage_page.name = "Повреждения 3D"
+ damage_page.settings = stage.anatomical_settings
+ damage_page.settings_path = stage.anatomical_settings_path
+ developer_mode.player_tabs.add_child(damage_page)
  get_viewport().size_changed.connect(func(): developer_mode.size = get_viewport().get_visible_rect().size)
  var workspace_content := developer_mode.panel.get_child(0)
  var workspace_scroll := ScrollContainer.new()
@@ -65,6 +85,10 @@ func _ready() -> void:
  grenade_refill.text="Пополнить запас гранат"
  grenade_refill.pressed.connect(func(): developer_prepare(); player.grenades.refill())
  ragdoll_overlay.tabs.get_tab_control(ragdoll_overlay.groups.find("Гранаты")).get_child(0).add_child(grenade_refill)
+ if not "map_id" in stage.geometry:
+  _fixture_button(movement_overlay,"Толкание","К ящику",Vector2(-460,760))
+  _fixture_button(ragdoll_overlay,"Бочки","К бочкам",CoreMovementLevel.EXPLOSION_TEST_SPAWN)
+  _fixture_button(ragdoll_overlay,"Подвесные грузы","К подвесным грузам",CoreMovementLevel.HANGING_TEST_SPAWN)
  dialog = FileDialog.new()
  dialog.access = FileDialog.ACCESS_FILESYSTEM
  dialog.filters = PackedStringArray(["*.json ; Настройки UBERSHRIKE"])
@@ -73,10 +97,28 @@ func _ready() -> void:
  dialog.canceled.connect(_close_settings_dialog)
  layer.add_child(dialog)
  var button := Button.new()
- button.text = "Разработчик · F2"
+ var controls = preload("res://scripts/ui/control_bindings.gd")
+ var refresh_caption := func(): button.text = "Разработчик · %s" % controls.caption("core_developer")
+ controls.access(get_tree()).changed.connect(refresh_caption)
+ refresh_caption.call()
  button.position = Vector2(24,24)
  button.pressed.connect(developer_mode.toggle)
  layer.add_child(button)
+
+func _fixture_button(overlay: CoreMovementOverlay, group: String, title: String, point: Vector2) -> void:
+ var index := overlay.groups.find(group)
+ if index < 0:
+  return
+ var button := Button.new()
+ button.text = title
+ button.pressed.connect(func():
+  developer_prepare()
+  stage.props_3d.release_grab()
+  player.position = stage.geometry.point(point)+Vector3.UP*.02
+  player.velocity = Vector3.ZERO
+  developer_mode.set_enabled(false)
+ )
+ overlay.tabs.get_tab_control(index).get_child(0).add_child(button)
 
 func _view(resource: Resource,owner_overlay: CoreMovementOverlay,groups: Array,params: Array,layer: CanvasLayer) -> CoreMovementOverlay:
  var overlay := CoreMovementOverlay.new()
@@ -109,9 +151,7 @@ func developer_prepare() -> void:
  player.dash_held = Input.is_action_pressed("core_dash")
 func developer_refill() -> void:
  var gun = stage.combat.gun
- gun.cancel_reload()
- gun.magazine = int(gun.tuning.magazine_capacity)
- gun.reserve = int(gun.tuning.starting_reserve)
+ gun.refill_ammunition()
  if player.grenades: player.grenades.refill()
 func developer_pause() -> void:
  stage.paused = not stage.paused
@@ -121,8 +161,8 @@ func developer_debug(zones: bool,telemetry: bool) -> void:
  stage.combat.readout.visible = telemetry
 func _recover() -> void:
  developer_prepare()
- stage.combat.reset_test_world()
  player.reset()
+ stage.combat.reset_test_world()
  stage.camera_kick = Vector2.ZERO
  stage.camera_shake = 0
 func _respawn_enemies() -> void:
@@ -144,28 +184,28 @@ func _settings_changed() -> void:
  player.apply_health_limit()
  player.apply_feature_settings()
  stage.combat.gun.apply_tuning()
+ if is_instance_valid(fog_of_war): fog_of_war.apply_settings()
 
-func handle_key(event: InputEventKey) -> bool:
- if not event.pressed or event.echo: return false
+func handle_key(event: InputEvent) -> bool:
+ if not event.is_pressed() or event.is_echo(): return false
  var focus := get_viewport().gui_get_focus_owner()
  if focus is LineEdit or focus is TextEdit:
-  if event.physical_keycode == KEY_ESCAPE:
+  if event.is_action_pressed("core_pause"):
    for overlay in _ui_overlays(): overlay._finish_editing("")
    developer_mode.finish_health_edit()
   return true
  if settings_dialog_open: return true
- match event.physical_keycode:
-  KEY_F2: developer_mode.toggle()
-  KEY_F3: developer_mode.toggle_overlay(0)
-  KEY_F4: developer_mode.toggle_overlay(1)
-  KEY_F5: developer_mode.toggle_overlay(2)
-  KEY_F6: developer_mode.toggle_overlay(3)
-  KEY_F10: developer_mode.toggle_overlay(4)
-  KEY_F1: developer_mode.toggle_debug()
-  KEY_F7: _respawn_enemies()
-  KEY_F8: _recover()
-  KEY_F9: _teleport_zombie()
-  _: return false
+ if event.is_action_pressed("core_developer"): developer_mode.toggle()
+ elif event.is_action_pressed("core_tuner"): developer_mode.toggle_overlay(0)
+ elif event.is_action_pressed("core_weapon_tuner"): developer_mode.toggle_overlay(1)
+ elif event.is_action_pressed("core_camera_tuner"): developer_mode.toggle_overlay(2)
+ elif event.is_action_pressed("core_zombie_tuner"): developer_mode.toggle_overlay(3)
+ elif event.is_action_pressed("core_concept_zombie_test"): developer_mode.toggle_overlay(4)
+ elif event.is_action_pressed("core_debug"): developer_mode.toggle_debug()
+ elif event.is_action_pressed("core_respawn_enemies"): _respawn_enemies()
+ elif event.is_action_pressed("core_reset"): _recover()
+ elif event.is_action_pressed("core_zombie_test"): _teleport_zombie()
+ else: return false
  return true
 func _input(event: InputEvent) -> void:
  if event is InputEventMouseButton and event.pressed and developer_mode.blocks_mouse_input(event.position): developer_prepare()
@@ -174,7 +214,7 @@ func blocks_mouse() -> bool:
  var focus := get_viewport().gui_get_focus_owner()
  return (is_instance_valid(stage.game_hud) and stage.game_hud.blocks_mouse_input(get_viewport().get_mouse_position())) or settings_dialog_open or suppress_mouse_until_release or focus is LineEdit or focus is TextEdit or developer_mode.blocks_mouse_input(get_viewport().get_mouse_position())
 func _process(_dt: float) -> void:
- if suppress_mouse_until_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): suppress_mouse_until_release = false
+ if suppress_mouse_until_release and not Input.is_action_pressed("core_fire") and not Input.is_action_pressed("core_aim"): suppress_mouse_until_release = false
 
 func _resources() -> Dictionary:
  return {"movement":player.tuning,"shooting":stage.combat.gun.tuning,"camera":stage.camera_settings,"zombie":stage.combat.zombie_settings,"ragdoll":stage.ragdoll_settings}
@@ -201,22 +241,39 @@ func _file_selected(path: String) -> void:
  _close_settings_dialog()
 func export_settings_file(path: String) -> bool:
  developer_mode._prepare_action()
- var result := preload("res://scripts/core/settings_file.gd").write_file(path,_resources())
- developer_mode.status.text = "Все пять разделов экспортированы." if result==OK else "Ошибка экспорта: %d" % result
+ var profiles := _resources()
+ profiles["bullet_time"] = stage.bullet_time
+ profiles["anatomical_damage"] = stage.anatomical_settings
+ var result := preload("res://scripts/core/settings_file.gd").write_file(path,profiles)
+ developer_mode.status.text = "Все семь разделов экспортированы." if result==OK else "Ошибка экспорта: %d" % result
  return result==OK
 func import_settings_file(path: String) -> bool:
  developer_mode._prepare_action()
  var defaults := {}
  var names := ["movement","shooting","camera","zombie","ragdoll"]
  for i in 5: defaults[names[i]] = _overlays()[i].defaults
+ var bullet_defaults := CoreBulletTime3D.new()
+ defaults["bullet_time"] = bullet_defaults
+ defaults["anatomical_damage"] = preload("res://scripts/core/anatomical_damage_settings_3d.gd").new()
  var result := preload("res://scripts/core/settings_file.gd").read_file(path,defaults)
+ bullet_defaults.free()
  if result.has("error"):
   developer_mode.status.text = result.error
   return false
  var resources := _resources()
  for key in resources: resources[key].apply_values(result.values[key])
+ stage.bullet_time.apply_values(result.values.bullet_time)
+ stage.anatomical_settings.apply_values(result.values.anatomical_damage)
  _settings_changed()
  developer_mode.save_all()
+ if stage.load_user_settings or stage.bullet_time_settings_path != CoreBulletTime3D.SAVE_PATH:
+  if stage.bullet_time.save_saved(stage.bullet_time_settings_path) != OK:
+   developer_mode.status.text = "Не удалось сохранить профиль замедления."
+ if stage.load_user_settings or stage.anatomical_settings_path != "user://core_anatomical_damage_3d.cfg":
+  if stage.anatomical_settings.save_saved(stage.anatomical_settings_path) != OK:
+   developer_mode.status.text = "Не удалось сохранить профиль анатомических повреждений."
+ bullet_page.call_deferred("_rebuild")
+ damage_page.call_deferred("build")
  for overlay in _ui_overlays(): overlay._sync()
  return true
 
@@ -226,7 +283,7 @@ func _disable_tree(node: Node) -> void:
  for child in node.get_children(): _disable_tree(child)
 func _mark_capabilities() -> void:
  # Keep the entire compatible profile; unsupported world systems are explicit.
- var absent := {movement_overlay:["Маршевые лестницы","Терраформинг","Лопата","Толкание"],camera_overlay:["Визуал","Нуар","Окружение","Пиксельный мир","Сетка уровня","Размер героя"],zombie_overlay:["Ползание","Сбрасывание","Освещение"],ragdoll_overlay:["Бочки","Подвесные грузы"],fog_overlay:fog_overlay.groups}
+ var absent := {movement_overlay:["Терраформинг","Лопата"],camera_overlay:["Визуал","Нуар","Окружение","Пиксельный мир","Сетка уровня","Размер героя"]}
  for overlay in absent:
   for i in overlay.tabs.get_tab_count():
    if overlay.tabs.get_tab_title(i) not in absent[overlay]: continue
@@ -238,11 +295,6 @@ func _mark_capabilities() -> void:
    note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
    box.add_child(note)
    box.move_child(note,0)
- _disable_keys(ragdoll_overlay,["explosion_sever_chance","explosion_sever_min_damage"])
- for key in ["explosion_sever_enabled","explosion_chain_enabled"]:
-  if ragdoll_overlay.feature_toggles.has(key):
-   ragdoll_overlay.feature_toggles[key].disabled=true
-   ragdoll_overlay.feature_toggles[key].tooltip_text="В 3D ещё не подключено; значение профиля сохранено."
  _disable_keys(shooting_overlay,["head_damage_multiplier","torso_damage_multiplier","arm_damage_multiplier","leg_damage_multiplier","arm_durability","leg_durability"])
  _disable_keys(camera_overlay,["vertical_aim_deadzone"])
  camera_overlay.feature_toggles.map_enabled.disabled = false

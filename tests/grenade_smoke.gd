@@ -195,6 +195,9 @@ func run() -> void:
 	check(gren.count == 5 and not gren.preparing() and get_nodes_in_group("core_grenades").is_empty(),"F8 clears all live grenades and restores configured inventory")
 	gren.count = 0
 	check(not gren.prepare(),"an empty inventory cannot create a grenade")
+	profile.grenades_infinite = true
+	check(gren.prepare() and gren.count == 0 and gren.holster() and gren.count == 0,"infinite inventory equips and holsters without spending stock")
+	profile.grenades_infinite = false
 	gren.refill()
 	profile.grenades_enabled = false
 	check(not gren.prepare(),"a disabled grenade mechanic cannot prepare new grenades")

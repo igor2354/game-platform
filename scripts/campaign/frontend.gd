@@ -5,11 +5,13 @@ const ART = preload("res://scripts/campaign/art.gd")
 const RUINS = preload("res://resources/campaign/ruins.png")
 const MAIN = preload("res://resources/campaign/main_menu.webp")
 const BASE := Vector2(1600,900)
+const CHECKPOINTS := preload("res://scripts/campaign/checkpoints_3d.gd")
 @export var load_user_settings := true
+@export var checkpoint_path := CHECKPOINTS.SAVE_PATH
 var test_settings_directory := "" # Set before launch by profile-import tests only.
 var selected_weapon := "stg44"
 var selected_mode := "campaign"
-var selected_level := "prologue"
+var selected_level := "village"
 var page := "main"
 var stage: Control
 var layer: CanvasLayer
@@ -31,6 +33,7 @@ class Plate extends Button:
 var display_options: RefCounted
 
 func _ready() -> void:
+	preload("res://scripts/ui/control_bindings.gd").access(get_tree(),load_user_settings)
 	display_options = preload("res://scripts/ui/display_options.gd").access(get_tree(),load_user_settings)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	menu_font = SystemFont.new()
@@ -149,7 +152,7 @@ func show_page(next: String) -> void:
 
 func _main_menu() -> void:
 	_picture(MAIN,Rect2(Vector2.ZERO,BASE),null,TextureRect.STRETCH_SCALE)
-	var definitions := [["campaign",Rect2(1148,147,389,79),func(): show_page("levels")],["polygon",Rect2(1152,250,381,77),func(): begin_selection(false)],["settings",Rect2(1152,350,381,76),func(): display_panel.open()],["quit",Rect2(1159,448,374,74),func(): get_tree().quit()]]
+	var definitions := [["campaign",Rect2(1148,147,389,79),func(): select_level("village")],["polygon",Rect2(1152,250,381,77),func(): begin_selection(false)],["settings",Rect2(1152,350,381,76),func(): display_panel.open()],["quit",Rect2(1159,448,374,74),func(): get_tree().quit()]]
 	for definition in definitions:
 		var button := _button(definition[0],"",definition[1],definition[2])
 		button.tooltip_text = {"campaign":"Компания","polygon":"Полигон","settings":"Настройки игры","quit":"Выход"}[definition[0]]
@@ -157,6 +160,9 @@ func _main_menu() -> void:
 		button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new())
 		button.add_theme_stylebox_override("hover",_style(true,.10))
 		button.add_theme_stylebox_override("pressed",_style(true,.18))
+	_button("hub","Хаб",Rect2(1159,635,374,58),func(): select_level("hub"))
+	if not CHECKPOINTS.read(checkpoint_path).is_empty():
+		_button("continue_campaign","Продолжить кампанию",Rect2(1159,555,374,58),continue_campaign)
 
 func _title(text: String,width: float) -> void:
 	var panel := _panel(Rect2(32,24,width,81),true)
@@ -164,25 +170,25 @@ func _title(text: String,width: float) -> void:
 	_label("✠  "+text,Rect2(53,32,width-30,65),43)
 
 func _levels() -> void:
-	_title("Выберите уровень",710)
-	_label("КОМПАНИЯ",Rect2(1260,48,300,40),25)
-	for index in 4:
-		var id: String = ["prologue","prologue_v2","hub","terra"][index]
-		var card := _button(id,"",Rect2(250,175+index*150,1100,135),func(): select_level(id),selected_level == id)
-		_label(["Пролог","Пролог ver2","Хаб","Полигон-Терра"][index],Rect2(35,24,1000,58),40,card)
-		_label(["Первоначальный уровень","Новый лесной маршрут · окружение по блокингу","Безопасное убежище · блокинг","Разрушаемый грунт · без текстур"][index],Rect2(38,100,1000,40),25,card,Color("bdb29e"))
+	_button("village","Деревня",Rect2(250,175,1100,135),func(): select_level("village"))
+	_button("hub","Хаб",Rect2(250,335,1100,135),func(): select_level("hub"))
 	_button("back","‹  Назад",Rect2(40,820,220,58),func(): show_page("main"))
 
 func select_level(id: String) -> void:
-	if id not in ["prologue","prologue_v2","hub","terra"]: return
+	if id not in CHECKPOINTS.MAPS: return
 	selected_level = id
+	if id=="village":
+		selected_mode = "campaign"
+		selected_weapon = "m1911"
+		launch(true)
+		return
 	begin_selection(true)
 
 func _mode_caption() -> String:
 	if selected_mode == "polygon": return "ПОЛИГОН"
-	if selected_level == "terra": return "ПОЛИГОН-ТЕРРА"
 	if selected_level == "hub": return "ХАБ"
-	return "ПРОЛОГ VER2" if selected_level == "prologue_v2" else "ПРОЛОГ · I"
+	if selected_level == "village": return "ДЕРЕВНЯ"
+	return "ДЕРЕВНЯ"
 
 func select_weapon(id: String) -> void:
 	selected_weapon = CATALOG.WEAPONS[CATALOG.index_for(id)].id
@@ -233,28 +239,44 @@ func begin_selection(campaign: bool) -> void:
 	selected_mode = "campaign" if campaign else "polygon"
 	show_page("weapons")
 
-func launch(campaign: bool, legacy := false) -> void:
+func continue_campaign() -> void:
+	var save := CHECKPOINTS.read(checkpoint_path)
+	if save.is_empty(): return
+	selected_level = save.map
+	selected_mode = "campaign"
+	selected_weapon = "m1911"
+	launch(true,false,true)
+
+func launch(campaign: bool, legacy := false,resume := false) -> void:
 	if busy or is_instance_valid(game): return
 	busy = true
 	stage.hide()
 	var scene_path := "res://scenes/main.tscn" if legacy else "res://scenes/core/polygon_3d.tscn"
-	if campaign: scene_path = "res://scenes/campaign/prologue_v2.tscn" if selected_level == "prologue_v2" else "res://scenes/campaign/prologue.tscn"
-	if campaign and selected_level == "terra": scene_path = "res://scenes/campaign/terra.tscn"
-	if campaign and selected_level == "hub": scene_path = "res://scenes/campaign/hub.tscn"
+	if campaign: scene_path = "res://scenes/campaign/%s_3d.tscn" % selected_level
+
+
 	game = load(scene_path).instantiate()
 	game.return_to_menu_requested.connect(return_to_menu)
+	game.restart_level_requested.connect(restart_current_level)
 	game.load_user_settings = load_user_settings
+	if campaign:
+		game.checkpoint_path = checkpoint_path
+		game.request_checkpoint = resume
 	if not test_settings_directory.is_empty():
 		for entry in [["settings_path","movement.cfg"],["shooting_settings_path","shooting.cfg"],["camera_settings_path","camera.cfg"],["zombie_settings_path","zombie.cfg"],["ragdoll_settings_path","ragdoll.cfg"]]:
 			game.set(entry[0],test_settings_directory.path_join(entry[1]))
-	if campaign or legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
+		if not legacy:
+			game.bullet_time_settings_path = test_settings_directory.path_join("bullet_time.cfg")
+			game.anatomical_settings_path = test_settings_directory.path_join("anatomical_damage.cfg")
+	if legacy: game.get_node("World/Player").rig_reference_scale = CoreWorldUnits.LEGACY_SOFIA_SCALE
 	add_child(game)
-	if campaign or legacy:
+	if legacy:
 		CATALOG.equip(game.player.weapon,selected_weapon)
 		game.shooting_overlay.defaults.apply_values(CATALOG.WEAPONS[CATALOG.index_for(selected_weapon)].values)
 		game.shooting_overlay._sync()
 		game.suppress_mouse_until_release = true
-	if not campaign and not legacy: game.combat.configure_loadout(selected_weapon)
+	if campaign: game.start_campaign(selected_weapon)
+	elif not legacy: game.combat.configure_loadout(selected_weapon)
 	else:
 		var loadout = preload("res://scripts/core/weapon_loadout.gd").new()
 		game.add_child(loadout)
@@ -287,12 +309,27 @@ func return_to_menu() -> void:
 	show_page("main")
 	busy = false
 
+func restart_current_level() -> void:
+	if busy or not is_instance_valid(game): return
+	busy = true
+	var legacy := game.scene_file_path == "res://scenes/main.tscn"
+	var campaign := game.scene_file_path.begins_with("res://scenes/campaign/")
+	var from_checkpoint: bool = campaign and game.player.health<=0 and CHECKPOINTS.read(checkpoint_path).get("map")==selected_level
+	get_tree().paused = false
+	Engine.time_scale = 1
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	game.queue_free()
+	await get_tree().process_frame
+	game = null
+	busy = false
+	launch(campaign,legacy,from_checkpoint)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(display_panel) and display_panel.visible: return
 	if is_instance_valid(game): return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and page != "main":
+	if event.is_pressed() and not event.is_echo():
+		if event.is_action_pressed("core_pause") and page != "main":
 			show_page("levels" if page == "weapons" and selected_mode == "campaign" else "main")
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_F11:
+		elif event.is_action_pressed("core_fullscreen"):
 			display_options.toggle_fullscreen()

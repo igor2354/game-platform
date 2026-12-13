@@ -31,8 +31,8 @@ func select_tool(value: bool) -> void:
 	if selected: player.weapon.cancel_reload()
 	player.weapon.trigger_needs_release = Input.is_action_pressed("core_fire")
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.physical_keycode == KEY_X and event.pressed and not event.echo:
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("core_weapon_special"):
 		if get_tree().paused or (player.input_blocker.is_valid() and player.input_blocker.call()): return
 		select_tool(not selected)
 		get_viewport().set_input_as_handled()

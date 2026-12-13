@@ -4,6 +4,8 @@ var stage: Node3D
 var player: CharacterBody3D
 var tuning: CoreRagdollSettings
 var held_grenade: RigidBody3D
+var held_from_stock=false
+var ladder_stowed := false
 var charging=false
 var charge=0.0
 var throw_progress=0.0
@@ -16,6 +18,7 @@ var trajectory_hit=false
 var last_launch={}
 var preview: Node2D
 var preview_clock=0.0
+var throw_prompt := ""
 func _ready():
  player=stage.player
  tuning=stage.ragdoll_settings
@@ -26,8 +29,14 @@ func _ready():
  preview=Preview.new()
  preview.controller=self
  layer.add_child(preview)
-func preparing(): return is_instance_valid(held_grenade) and not held_grenade.detonated
-func busy(): return preparing() or throw_progress>0
+ preload("res://scripts/ui/control_bindings.gd").access(get_tree()).changed.connect(_refresh_throw_prompt)
+ _refresh_throw_prompt()
+func _refresh_throw_prompt() -> void:
+ throw_prompt = "%s — бросок" % preload("res://scripts/ui/control_bindings.gd").caption("core_fire")
+func has_held_grenade() -> bool:
+ return is_instance_valid(held_grenade) and not held_grenade.detonated
+func preparing(): return has_held_grenade() and not ladder_stowed
+func busy(): return has_held_grenade() or throw_progress>0
 func refill(): count=roundi(tuning.grenade_starting_count)
 func reset_state():
  for grenade in get_tree().get_nodes_in_group("core_grenades_3d"):
@@ -35,19 +44,22 @@ func reset_state():
  for blast in get_tree().get_nodes_in_group("core_explosions_3d"):
   if blast.stage==stage: blast.queue_free()
  held_grenade=null
+ held_from_stock=false
+ ladder_stowed=false
  charge=0
  charging=false
  throw_progress=0
  throws=0
  last_launch.clear()
  trajectory.clear()
- needs_release=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ needs_release=Input.is_action_pressed("core_fire")
  trigger_held=needs_release
  refill()
 func blocked():
- return stage.paused or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
+ return stage.paused or stage.campaign_controls_locked() or (is_instance_valid(stage.developer) and (stage.developer.developer_mode.enabled or stage.developer.blocks_mouse())) or (is_instance_valid(stage.game_hud) and stage.game_hud.editing)
 func prepare():
- if blocked() or not tuning.grenades_enabled or busy() or count<=0 or player.health<=0 or player.climbing or player.parkour.active or player.dash_left>0 or player.slide_left>0 or player.model.death_ragdoll.active: return false
+ if is_instance_valid(stage.props_3d) and is_instance_valid(stage.props_3d.grabbed): return false
+ if blocked() or not tuning.grenades_enabled or busy() or (count<=0 and not tuning.grenades_infinite) or player.health<=0 or player.climbing or not player.traversal.is_empty() or player.parkour.active or player.dash_left>0 or player.slide_left>0 or player.model.death_ragdoll.active: return false
  var gun=stage.combat.gun
  gun.cancel_reload()
  gun.aiming=false
@@ -62,23 +74,33 @@ func prepare():
  stage.add_child(grenade)
  held_grenade=grenade
  grenade.global_position=launch_origin()
- count-=1
+ held_from_stock=not tuning.grenades_infinite
+ if held_from_stock: count-=1
  charge=0
  charging=false
- trigger_held=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ trigger_held=Input.is_action_pressed("core_fire")
  needs_release=trigger_held
  refresh_trajectory()
  return true
 func holster():
- if not preparing() or held_grenade.fuse_started or blocked(): return false
+ if not has_held_grenade() or held_grenade.fuse_started or blocked(): return false
  held_grenade.queue_free()
  held_grenade=null
- count+=1
+ ladder_stowed=false
+ if held_from_stock: count+=1
+ held_from_stock=false
  charge=0
  charging=false
  trajectory.clear()
- stage.combat.gun.trigger_needs_release=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ stage.combat.gun.trigger_needs_release=Input.is_action_pressed("core_fire")
  stage.combat.gun.queued_single_press=false
+ return true
+func stow_for_ladder() -> bool:
+ if not has_held_grenade() or held_grenade.fuse_started or throw_progress>0: return false
+ ladder_stowed = true
+ held_grenade.hide()
+ cancel_charge()
+ trajectory.clear()
  return true
 func input_trigger(pressed: bool):
  if not preparing() or not tuning.grenades_enabled: return
@@ -95,7 +117,7 @@ func input_trigger(pressed: bool):
 func cancel_charge():
  charging=false
  charge=0
- needs_release=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ needs_release=Input.is_action_pressed("core_fire")
  trigger_held=needs_release
 func power(): return clampf(charge/maxf(.01,tuning.grenade_charge_time),0,1)
 func launch_velocity():
@@ -118,28 +140,34 @@ func launch_origin():
  var fractions=get_world_3d().direct_space_state.cast_motion(query)
  return chest+query.motion*maxf(0,fractions[0]-.02) if fractions[0]<1 else origin
 func throw_held(drop=false):
- if not preparing() or stage.paused: return false
+ if not has_held_grenade() or stage.paused or (ladder_stowed and not drop): return false
  var grenade=held_grenade
  var point=launch_origin()
  var speed=player.velocity if drop else launch_velocity()
  last_launch={"point":point,"velocity":speed,"fuse":grenade.fuse_left,"gravity":tuning.grenade_gravity/U}
+ if held_from_stock and tuning.grenades_infinite: count+=1
+ elif not held_from_stock and not tuning.grenades_infinite: count=maxi(0,count-1)
  grenade.launch(point,speed)
+ grenade.show()
  held_grenade=null
+ ladder_stowed=false
+ held_from_stock=false
  charge=0
  charging=false
  throws+=1
  throw_progress=0 if drop else .32
  trajectory.clear()
- stage.combat.gun.trigger_needs_release=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ stage.combat.gun.trigger_needs_release=Input.is_action_pressed("core_fire")
  stage.combat.gun.queued_single_press=false
  return true
 func on_grenade_finished(grenade):
  if grenade==held_grenade:
   held_grenade=null
+  ladder_stowed=false
   charging=false
   charge=0
   trajectory.clear()
-  stage.combat.gun.trigger_needs_release=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+  stage.combat.gun.trigger_needs_release=Input.is_action_pressed("core_fire")
   stage.combat.gun.queued_single_press=false
 func predict_path(point: Vector3,speed: Vector3,seconds: float):
  var points=PackedVector3Array([point])
@@ -170,23 +198,30 @@ func _input(event):
  if stage.paused and event is InputEventMouseButton and preparing():
   cancel_charge()
   return
- if event is InputEventKey and event.physical_keycode==KEY_T and event.pressed and not event.echo and not blocked():
+ if event.is_action_pressed("core_grenade") and not blocked():
   if preparing(): holster()
   else: prepare()
   get_viewport().set_input_as_handled()
- if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and preparing() and not blocked():
-  input_trigger(event.pressed)
+ if event.is_action("core_fire") and preparing() and not blocked():
+  var pressed: bool = event.is_pressed() or Input.is_action_pressed("core_fire")
+  if pressed!=trigger_held: input_trigger(pressed)
   get_viewport().set_input_as_handled()
 func _physics_process(dt):
  if stage.paused: return
  throw_progress=maxf(0,throw_progress-dt)
- if not preparing(): return
+ if not has_held_grenade(): return
  if player.health<=0 or player.model.death_ragdoll.active:
   throw_held(true)
   return
+ if ladder_stowed:
+  if player.climbing or not player.traversal.is_empty() or player.mode=="climb": return
+  ladder_stowed = false
+  held_grenade.global_position = launch_origin()
+  held_grenade.show()
+  cancel_charge()
  if blocked() or not tuning.grenades_enabled: cancel_charge()
  else:
-  var pressed=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+  var pressed=Input.is_action_pressed("core_fire")
   if pressed!=trigger_held: input_trigger(pressed)
   if charging: charge=minf(charge+dt,tuning.grenade_charge_time)
  if preparing(): held_grenade.global_position=launch_origin()
@@ -205,7 +240,7 @@ class Preview extends Node2D:
   var color=Color("f0c96a")
   if c.held_grenade.fuse_started and c.held_grenade.fuse_left<=1: color=Color("ff7d62")
   var at=c.stage.camera.unproject_position(c.launch_origin())
-  var label="ЛКМ — бросок"
+  var label: String = c.throw_prompt
   if c.held_grenade.fuse_started: label="%.1f с · %d%%" % [maxf(0,c.held_grenade.fuse_left),roundi(c.power()*100)]
   draw_string(ThemeDB.fallback_font,at+Vector2(-28,-27),label,HORIZONTAL_ALIGNMENT_LEFT,-1,16,color)
   for i in range(1,c.trajectory.size()):

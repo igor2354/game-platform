@@ -1,5 +1,13 @@
 extends Node3D
-const ASSET = preload("res://resources/core/player_mannequin_3d/PlayerMannequin.glb")
+const TRAVERSAL_POSE = preload("res://scripts/core/player_traversal_pose_3d.gd")
+const MANTLE_CLIP = preload("res://scripts/core/player_mantle_clip_3d.gd")
+var mantle_clip = MANTLE_CLIP.new()
+var run_jump_clip = preload("res://scripts/core/player_run_jump_clip_3d.gd").new()
+var stg_walk = preload("res://scripts/core/player_run_jump_clip_3d.gd").new()
+var kick_clip = preload("res://scripts/core/player_kick_clip_3d.gd").new()
+var crouch_clip = preload("res://scripts/core/player_crouch_clip_3d.gd").new()
+var grab_crate_clip = preload("res://scripts/core/player_grab_crate_clip_3d.gd").new()
+const ASSET = preload("res://resources/core/sofia_3d/Sofia.glb")
 const UNITS_PER_METER := 63.42 / 1.61
 const SIDES := {"Near":"r_", "Far":"l_"}
 var rig: Skeleton3D
@@ -23,28 +31,48 @@ var flight_lift := 0.0
 var rendered_lift := 0.0
 var grenade_blend := 0.0
 var transition_left := 0.0
+var weight_lean := 0.0
+var last_horizontal_velocity := 0.0
+var landing_seen := 0
+var landing_elapsed := .25
+var landing_depth := 0.0
+var landing_compression := 0.0
+var stair_grade := 0.0
+var stair_pose_grade := 0.0
+var slope_normal := Vector3.UP
+var slope_origin := Vector3.ZERO
+var slope_offset := 0.0
+var slope_pose_grade := Vector2.ZERO
+var slope_locks: Array = [null,null]
+var slope_step_phase := 0.0
+var slope_step_origin := Vector3.ZERO
+var slope_step_weight := 0.0
+var slope_step_direction := 0.0
 const TRANSITION_TIME := .18
 const SOLE_CLEARANCE := .0174
 const HEIGHT_METERS := 1.75
 const SOURCE_HEIGHT := 1.610654
+const SLOPE_EPSILON := .002
 func _ready() -> void:
  model = ASSET.instantiate()
  add_child(model)
  rig = model.find_children("*","Skeleton3D",true,false)[0]
- model.position -= rig.global_position
+ model.position -= to_local(rig.global_position)
  for i in rig.get_bone_count(): indices[rig.get_bone_name(i)] = i
- for mesh in model.find_children("*","MeshInstance3D",true,false):
-  var mat := StandardMaterial3D.new()
-  mat.albedo_color = Color("a7a6a0")
-  mat.roughness = .9
-  mesh.material_override = mat
  model.position.y -= rig.get_bone_global_rest(indices.r_foot).origin.y
+ mantle_clip.bind(self)
+ run_jump_clip.bind(self)
+ stg_walk.bind(self,preload("res://resources/core/sofia_3d/sofia_stg_walk.tres"))
+ kick_clip.bind(self)
+ crouch_clip.bind(self)
+ grab_crate_clip.bind(self)
  scale = Vector3.ONE*(HEIGHT_METERS/SOURCE_HEIGHT)
  death_ragdoll = preload("res://scripts/core/death_ragdoll_3d.gd").new()
  add_child(death_ragdoll)
- var segments := [["pelvis","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
+ # Use the common hip as root so the pelvis and spine stay connected.
+ var segments := [["hip","spine1",9,.15],["spine1","neck1",16,.17],["head","",4,.1]]
  for prefix in ["r_","l_"]:
-  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.5,.05],[prefix+"thigh",prefix+"shin",6,.085],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
+  segments.append_array([[prefix+"upperarm",prefix+"forearm",2,.065],[prefix+"forearm",prefix+"hand",1.2,.05],[prefix+"hand",prefix+"mid3",.3,.04],[prefix+"thigh",prefix+"shin",6,.12],[prefix+"shin",prefix+"foot",4,.06],[prefix+"foot",prefix+"toes",1,.05]])
  death_ragdoll.prepare(rig,segments)
 func _joint(name: String) -> Vector3:
  return rig.get_bone_global_pose(indices[name]).origin
@@ -109,21 +137,81 @@ func apply_points(points: Dictionary) -> void:
   var foot_axis: Vector2 = points[side + "FootAxis"]
   var foot_rest := rig.get_bone_global_rest(indices[prefix + "foot"]).origin
   var toe_rest := rig.get_bone_global_rest(indices[prefix + "toes"]).origin
-  _aim(prefix + "foot", prefix + "toes", (toe_rest - foot_rest).rotated(Vector3.RIGHT, foot_axis.angle()))
+  var foot_vector := (toe_rest - foot_rest).rotated(Vector3.RIGHT, foot_axis.angle())
+  if slope_pose_grade.length_squared()>SLOPE_EPSILON*SLOPE_EPSILON:
+   var local_normal := rig.global_basis.orthonormalized().inverse()*slope_normal
+   var slope_turn := Quaternion(Vector3.UP,local_normal.normalized())
+   # Keep toe-off and swing in the clip; the settled ankle aligns its sole.
+   var other := "Far" if side=="Near" else "Near"
+   var clearance: float = points[other+"Ankle"].y-points[side+"Ankle"].y
+   clearance -= (points[side+"Ankle"].x-points[other+"Ankle"].x)*slope_pose_grade.y
+   var support := 1.0-smoothstep(1.0,6.0,clearance)
+   foot_vector = slope_turn * (toe_rest-foot_rest).lerp(foot_vector,1.0-support)
+  _aim(prefix + "foot", prefix + "toes", foot_vector)
 
 
 const REFERENCE = preload("res://resources/core/user_standing/retarget_3d_clips.gd")
+const BURST_MODES := ["dash", "dash_back", "slide"]
+
+func burst_points(points: Dictionary, mode: String, phase: float) -> void:
+ # Angles in the profile plane, measured forward from the downward axis.
+ var amount := lerpf(.55, 1.0, smoothstep(0.0, .26, phase)) * lerpf(1.0, .58, smoothstep(.70, 1.0, phase))
+ var lean := -20.0 if mode == "dash_back" else 32.0
+ var angles := [[48.0, -22.0, -35.0, 62.0], [-32.0, -42.0, 44.0, 85.0]]
+ if mode == "dash_back":
+  angles = [[30.0, -8.0, 39.0, 86.0], [-35.0, -52.0, 26.0, 64.0]]
+ elif mode == "slide":
+  lean = -26.0
+  angles = [[78.0, 68.0, -42.0, 38.0], [74.0, 40.0, 42.0, 89.0]]
+ var torso: Vector2 = points.Neck - points.Pelvis
+ points.Neck = points.Pelvis + torso.lerp(Vector2.UP.rotated(deg_to_rad(lean)) * torso.length(), amount)
+ for i in 2:
+  var side := "Near" if i == 0 else "Far"
+  var legs: Array = angles[i]
+  for chain in [["Hip", "Knee", "Ankle", 0], ["Shoulder", "Elbow", "Wrist", 2]]:
+   var root: Vector2 = points[side + chain[0]]
+   var middle: Vector2 = points[side + chain[1]]
+   var end: Vector2 = points[side + chain[2]]
+   var first := (middle-root).lerp(Vector2.DOWN.rotated(-deg_to_rad(legs[chain[3]])) * middle.distance_to(root), amount)
+   var second := (end-middle).lerp(Vector2.DOWN.rotated(-deg_to_rad(legs[chain[3]+1])) * end.distance_to(middle), amount)
+   points[side + chain[1]] = root + first
+   points[side + chain[2]] = root + first + second
+  var pitch := -24.0 if mode == "slide" and i == 0 else 10.0 if i == 1 else 0.0
+  points[side + "FootAxis"] = Vector2.RIGHT.rotated(deg_to_rad(pitch) * amount)
+
 func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if death_ragdoll.active: return
+ var traversing: bool = mode in ["ledge_jump","ledge_hang","mantle","vault"] and get_parent() is CharacterBody3D and get_parent().parkour.active
+ var authored_mantle := (traversing or mode=="jump") and get_parent() is CharacterBody3D and mantle_clip.can_play(get_parent(),mode)
+ mantle_clip.begin_frame(self,authored_mantle,delta)
+ var on_stairs := mode in ["stairs", "stairs_idle"]
+ var burst := mode in BURST_MODES
+ var actor: Node = get_parent()
+ if actor is CharacterBody3D: crouch_clip.update(mode,delta)
+ if actor is CharacterBody3D: run_jump_clip.update(actor,mode,phase,delta,authored_mantle)
+ var authored_run_jump: bool = run_jump_clip.weight>0.0
+ var authored_stg: bool = authored_run_jump and run_jump_clip.uses_authored_weapon(self)
+ stg_walk.weight = 1.0 if mode=="walk" and not authored_run_jump and crouch_clip.weight<=0.0 and actor is CharacterBody3D and actor.mode=="walk" and absf(actor.velocity.x)>.05 else 0.0
+ var walking_stg: bool = stg_walk.uses_authored_weapon(self)
+ if not walking_stg: stg_walk.weight = 0.0
+ if delta > 0 and actor is CharacterBody3D:
+  var body := actor as CharacterBody3D
+  var acceleration: float = (body.velocity.x-last_horizontal_velocity)/delta
+  var wanted_lean := clampf(-acceleration*.006,-.06,.06) if body.is_on_floor() and mode in ["idle","walk","run","sprint"] else 0.0
+  weight_lean = move_toward(weight_lean,wanted_lean,delta*1.3)
+  last_horizontal_velocity = body.velocity.x
+  update_landing(body,mode,delta)
  if delta>0:
   recoil_speed += (-160*recoil_body-22*recoil_speed)*minf(delta,.04)
   recoil_body = clampf(recoil_body+recoil_speed*minf(delta,.04),0,.015)
   if recoil_body<=0 and recoil_speed<0: recoil_speed=0
  if mode in ["run","sprint"] and get_parent() is CharacterBody3D and absf(get_parent().velocity.x)>.05 and (mode=="sprint" or (not weapon_pose.is_empty() and absf(weapon_pose.combat.aim_direction.y)>.65)): face = signf(get_parent().velocity.x)
+ if authored_run_jump and (weapon_pose.is_empty() or authored_stg) and absf(actor.velocity.x)>.15:
+  face = signf(actor.velocity.x)
  var yaw := PI/2 if face > 0 else -PI/2
- if not weapon_pose.is_empty() and mode not in ["run","sprint"]:
+ if not weapon_pose.is_empty() and mode not in ["run","sprint","kick"] and not on_stairs and not burst and not traversing and not authored_mantle and not authored_stg and not walking_stg:
   var aim: Vector3 = weapon_pose.combat.aim_direction
-  var vertical := smoothstep(.68,.98,absf(aim.y))
+  var vertical := 0.0 if weapon_pose.combat.inspection.active() else smoothstep(.68,.98,absf(aim.y))
   yaw = lerp_angle(yaw,0.0 if aim.y<0 else PI,vertical)
  # Vertical ladders stand behind the gameplay plane: climb facing the rungs.
  if mode == "climb": yaw = PI
@@ -136,13 +224,25 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
   if signf(step)==signf(difference) and absf(step)>absf(difference):
    step = difference
    yaw_speed = 0
-  rotation.y = feet.limit_yaw(rotation.y+step) if feet.weight>.5 and mode not in ["run","sprint"] else rotation.y+step
+  rotation.y = feet.limit_yaw(rotation.y+step) if feet.weight>.5 and mode not in ["run","sprint"] and not on_stairs and not burst else rotation.y+step
  else:
   rotation.y = yaw
   yaw_speed = 0
  if mode != last_mode:
-  transition_left = TRANSITION_TIME
+  transition_left = .065 if burst else TRANSITION_TIME
   last_mode = mode
+ if authored_mantle:
+  flight_lift = 0.0
+  stair_pose_grade = 0.0
+  update_slope(actor,mode,delta)
+  rig.reset_bone_poses()
+  mantle_clip.sample(self,actor,mode,phase)
+  finish_pose(delta,mantle_clip.weight>=1.0)
+  mantle_clip.place(self,actor,mode)
+  feet.solve(self,mode,delta)
+  run_foot_lock(false)
+  slope_foot_lock(false,mode,delta)
+  return
  if mode == "crouch_walk": phase = fposmod(-phase,1.0)
  flight_lift = 0
  if mode in ["run","sprint"]:
@@ -160,15 +260,20 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var slow: bool = get_parent() is CharacterBody3D and absf(get_parent().velocity.x) < RUN_TURN_SPEED
  feet.run_turn = running and slow and absf(angle_difference(rotation.y,yaw)) > RUN_TURN_START
  if feet.run_turn: flight_lift = 0
- var clip: String = "run" if mode=="sprint" else mode if REFERENCE.CLIPS.has(mode) else "idle"
+ var clip: String = "run" if mode=="sprint" else "walk" if mode=="stairs" else "idle" if burst else mode if REFERENCE.CLIPS.has(mode) else ("crouch" if mode=="get_up" else "idle")
  var frames: Array = REFERENCE.CLIPS[clip]
- var sample := fposmod(phase,1)*frames.size()*(.5 if mode=="sprint" else 1.0)
+ var sample := (clampf(phase,0.0,1.0)*(frames.size()-1)) if mode=="jump" else fposmod(phase,1)*frames.size()*(.5 if mode=="sprint" else 1.0)
  var index := floori(sample)
  var a: Dictionary = frames[index]
  var cycle_frames := frames.size()/2 if mode=="sprint" else frames.size()
  var b: Dictionary = frames[(index+1)%int(cycle_frames)]
  var points := {}
  for key in a: points[key] = a[key].lerp(b[key],sample-index)
+ if burst: burst_points(points,mode,clampf(phase,0.0,1.0))
+ if mode=="get_up":
+  var ground: Dictionary = REFERENCE.CLIPS.crouch[0]
+  var upright: Dictionary = REFERENCE.CLIPS.idle[0]
+  for key in ground: points[key] = ground[key].lerp(upright[key],smoothstep(.24,1,phase))
  var neutral: Dictionary = REFERENCE.CLIPS.idle[0]
  var source_torso: float = neutral.Pelvis.distance_to(neutral.Neck)
  var native_pelvis := rig.get_bone_global_rest(indices.pelvis).origin
@@ -179,8 +284,10 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  var source: Dictionary = points.duplicate(true)
  for key in points:
   if not key.ends_with("FootAxis"): points[key] = anchor+(points[key]-origin)*ratio
+
  var torso: Vector2 = (source.Neck-source.Pelvis).normalized()
  if mode in ["run","sprint"]: torso = run_torso(phase,neutral,mode=="sprint")
+ if mode in ["idle","walk","run","sprint"]: torso = torso.rotated(weight_lean)
  points.Neck = points.Pelvis+torso*native_pelvis.distance_to(native_neck)*UNITS_PER_METER
  for side: String in SIDES:
   var prefix: String = SIDES[side]
@@ -195,23 +302,74 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
    points[side+chain[1]] = base+(source[side+chain[1]]-source[side+chain[0]]).normalized()*start.distance_to(middle)*UNITS_PER_METER
    points[side+chain[2]] = points[side+chain[1]]+(source[side+chain[2]]-source[side+chain[1]]).normalized()*middle.distance_to(end)*UNITS_PER_METER
  var rest_ankle := -rig.get_bone_global_rest(indices.r_foot).origin.y*UNITS_PER_METER
- var contact: float = maxf(points.NearAnkle.y,points.FarAnkle.y)-rest_ankle
+ var target_grade := stair_grade * global_basis.z.normalized().x if on_stairs else 0.0
+ stair_pose_grade = lerpf(stair_pose_grade, target_grade, 1.0-exp(-delta/.045)) if delta > 0 else target_grade
+ update_slope(actor, mode, delta)
+ var contact := -INF
+ for side: String in SIDES:
+  var ankle: Vector2 = points[side+"Ankle"]
+  contact = maxf(contact,ankle.y-rest_ankle)
+  var depth: float = rig.get_bone_global_rest(indices[SIDES[side]+"thigh"]).origin.x
+  var slope_height := ankle.x*(stair_pose_grade+slope_pose_grade.y)+depth*UNITS_PER_METER*slope_pose_grade.x
+  points[side+"Knee"].y -= slope_height*.5
+  points[side+"Ankle"].y -= slope_height
  for key in points:
   if not key.ends_with("FootAxis"): points[key].y -= contact
+ if mode in ["idle","crouch"]:
+  # Lower the torso in the target pose. The feet keep their terrain targets.
+  var bend := .085*UNITS_PER_METER*smoothstep(.08,.48,absf(slope_normal.x))
+  for joint in ["Pelvis","Neck","NearElbow","FarElbow","NearWrist","FarWrist"]:
+   points[joint].y += bend
  if mode == "climb": points = climb_points(phase)
+ if mode=="finisher":
+  var finish := sin(clampf(phase,0,1)*PI*.82)
+  points.Neck += Vector2(5,4)*finish
+  points.NearElbow += Vector2(7,-8)*finish
+  points.NearWrist += Vector2(12,-11)*finish
+  points.FarWrist += Vector2(-4,-4)*finish
  last_points = {}
  apply_points(points)
+ if mode=="kick": kick_clip.apply_pose(self,phase)
  if mode == "climb": climb_fingers()
+ var vaulting := traversing and mode=="vault"
+ if (mode == "jump" and not authored_run_jump) or vaulting: TRAVERSAL_POSE.shape_legs(self,mode,phase)
  if mode in ["run","sprint"]: run_arms(phase,mode=="sprint")
- elif mode in ["idle","jump","crouch","crouch_walk","slide","dash","dash_back"]: free_arms(mode)
- if not weapon_pose.is_empty():
-  preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,mode)
- finish_pose(delta)
- feet.solve(self,mode,delta)
- run_foot_lock(mode in ["run","sprint"] and feet.weight <= 0 and transition_left <= 0)
+ elif mode in ["idle","jump","crouch","crouch_walk","stairs_idle"]: free_arms(mode,phase)
+ if authored_run_jump: run_jump_clip.apply_pose(self,actor.run_jump_motion==1)
+ if walking_stg:
+  stg_walk.sample_frame(fposmod(phase,1.0)*stg_walk.last)
+  stg_walk.apply_pose(self,false)
+ var authored_crouch: bool = crouch_clip.weight>0.0 and not authored_run_jump
+ if authored_crouch: crouch_clip.apply_pose(self)
+ if grab_crate_clip.active and weapon_grips.size()==2 and mode in ["idle","walk"]:
+  grab_crate_clip.apply_pose(self,mode=="walk")
+ if not weapon_pose.is_empty() and mode!="kick" and not authored_stg and not walking_stg:
+  # Keep the authored lower-body placement during the standing transition.
+  preload("res://scripts/core/player_weapon_pose_3d.gd").body(self,"crouch" if authored_crouch and mode=="idle" else mode)
+ finish_pose(delta,mode=="kick")
+ if (mode == "jump" and not authored_run_jump and (not actor is CharacterBody3D or not actor.is_on_floor())) or vaulting:
+  TRAVERSAL_POSE.align_body(self,mode,phase)
+ if vaulting: TRAVERSAL_POSE.vault_contact(self,phase,actor)
+ mantle_clip.release_offset(self)
+ var slope_gait := walking_slope(actor,mode)
+ if (walking_stg or (authored_crouch and mode in ["idle","crouch"])) and slope_pose_grade.length_squared()<SLOPE_EPSILON*SLOPE_EPSILON:
+  feet.clear_contacts()
+ else:
+  feet.solve(self,mode,0.0 if mode=="kick" else delta,slope_gait)
+ run_foot_lock(not authored_run_jump and not slope_gait and mode in ["run","sprint"] and feet.weight <= 0 and transition_left <= 0)
+ slope_foot_lock(slope_gait,mode,delta)
+ if landing_compression>.001 and not slope_gait and not authored_run_jump: TRAVERSAL_POSE.absorb_landing(self,landing_compression)
+ if walking_stg:
+  stg_walk.place_weapon(self,true)
+  grenade_hands(delta)
+  return
+ if authored_stg:
+  run_jump_clip.place_weapon(self)
+  grenade_hands(delta)
+  return
  if not weapon_pose.is_empty():
   preload("res://scripts/core/player_weapon_pose_3d.gd").mount(self,mode,delta)
- if weapon_grips.size()==2:
+ if weapon_grips.size()==2 and (mode!="kick" or not weapon_pose.is_empty()):
   for side: String in SIDES:
    var prefix: String = SIDES[side]
    if not weapon_pose.is_empty():
@@ -219,19 +377,23 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
    var hand_slot := 0 if side=="Near" else 1
    if weapon_pose.is_empty():
     var shoulder := _joint(prefix+"upperarm")
-    _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",shoulder+Vector3(.18 if side=="Near" else -.18,-.35,-.28),rig.to_local(weapon_grips[hand_slot]))
+    var reach := rig.to_local(weapon_grips[hand_slot])
+    if grab_crate_clip.active:
+     reach = _joint(prefix+"hand").lerp(reach,smoothstep(.35,.60,grab_crate_clip.elapsed))
+    _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",shoulder+Vector3(.18 if side=="Near" else -.18,-.35,-.28),reach)
    else:
     var c: Node3D = weapon_pose.combat
     var palm: Vector3 = palm_axes[hand_slot]
     var length: float = _joint(prefix+"hand").distance_to(_joint(prefix+"hand_anchor"))*rig.global_basis.get_scale().x
     for iteration in 24:
      var wrist: Vector3 = grasp_points[hand_slot]-palm*length
-     var vertical := smoothstep(.55,.95,absf(c.aim_direction.y))
+     var aim_y: float = 0.0 if c.inspection.active() else c.aim_direction.y
+     var vertical := smoothstep(.55,.95,absf(aim_y))
      var elbow: Vector3 = wrist-palm*.23-c.pivot.global_basis.y*.10+global_basis.orthonormalized().z*(.30*vertical)+c.pivot.global_basis.z*(.04 if side=="Near" else -.04)
-     var down_weight := smoothstep(.55,.9,-c.aim_direction.y)
+     var down_weight := smoothstep(.55,.9,-aim_y)
      var low_elbow: Vector3 = rig.to_global(_joint(prefix+"upperarm"))+Vector3.DOWN*.40-global_basis.orthonormalized().z*.12+global_basis.orthonormalized().x*(-.35 if side=="Near" else .35)
      elbow = elbow.lerp(low_elbow,down_weight)
-     if c.aim_direction.y<.5: elbow.y = minf(elbow.y,rig.to_global(_joint(prefix+"upperarm")).y-.14)
+     if aim_y<.5: elbow.y = minf(elbow.y,rig.to_global(_joint(prefix+"upperarm")).y-.14)
      _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",rig.to_local(elbow),rig.to_local(wrist))
      # Clear the torso before the wrist check, so the palm follows the final forearm.
      arm_body_clearance(prefix,wrist,elbow)
@@ -245,11 +407,17 @@ func animate(mode: String, phase: float, face: float, delta := 0.0) -> void:
  if not weapon_pose.is_empty():
   preload("res://scripts/core/player_weapon_pose_3d.gd").hands(self)
   for i in rig.get_bone_count(): rendered_pose[i] = rig.get_bone_pose(i)
+ elif actor is CharacterBody3D and (authored_crouch or mode in ["crouch","crouch_walk"]):
+  var combat = actor.get_parent().get("combat")
+  if is_instance_valid(combat): combat.place_crouched_holster(self,1.0 if mode in ["crouch","crouch_walk"] else crouch_clip.weight)
  grenade_hands(delta)
 
 func grenade_hands(dt: float) -> void:
- var controller=get_parent().grenades
- var wanted=controller!=null and controller.busy()
+ var controller=get_parent().grenades if "grenades" in get_parent() else null
+ var wanted=controller!=null and (controller.preparing() or controller.throw_progress>0.0)
+ if last_mode=="climb" and controller!=null and controller.ladder_stowed:
+  grenade_blend = 0.0
+  return
  grenade_blend=move_toward(grenade_blend,1.0 if wanted else 0.0,dt*7)
  if grenade_blend<=0 or not controller: return
  var hand=controller.hand_point()+get_parent().render_offset
@@ -293,29 +461,143 @@ func atlas_arms(phase: float,sprint_cycle := false) -> void:
   _aim(prefix+"hand",prefix+"hand_anchor",_target(lower,0))
 
 
-func free_arms(mode: String) -> void:
+func free_arms(mode: String, phase: float) -> void:
  for side: String in SIDES:
   var prefix: String = SIDES[side]
   var upper := Vector2(-.08,1)
   var lower := Vector2(.12,1)
   if mode == "jump":
-   upper = Vector2(-.45,.9) if side == "Near" else Vector2(.3,1)
-   lower = Vector2(.8,.45) if side == "Near" else Vector2(.85,-.1)
+   var swing := sin(PI*clampf(phase,0.0,1.0))
+   var counter := -.48 if side=="Near" else .45
+   upper = Vector2(counter*swing,.95)
+   lower = Vector2(.28+.55*swing,.80-.70*swing)
   _aim(prefix+"upperarm",prefix+"forearm",_target(upper,0))
   _aim(prefix+"forearm",prefix+"hand",_target(lower,0))
   _aim(prefix+"hand",prefix+"hand_anchor",_target(lower,0))
 
-func finish_pose(delta: float) -> void:
+func update_slope(actor: Node, mode: String, dt: float) -> void:
+ var target_normal := Vector3.UP
+ var height := 0.0
+ slope_origin = global_position
+ if actor is CharacterBody3D and actor.is_on_floor() and mode in ["idle","walk","run","sprint","crouch","crouch_walk","dash","dash_back","slide"]:
+  var normal: Vector3 = actor.get_floor_normal()
+  if normal.y>.55 and absf(normal.x)>SLOPE_EPSILON and actor.has_method("ray"):
+   var hit: Dictionary = actor.ray(global_position+Vector3.UP*.35,global_position-Vector3.UP*.6)
+   if not hit.is_empty():
+    target_normal = normal
+    slope_origin = hit.position
+    height = (slope_origin.y-global_position.y)/global_basis.get_scale().y
+ var blend := 1.0-exp(-dt/.045) if dt>0.0 else 1.0
+ slope_normal = slope_normal.lerp(target_normal,blend).normalized()
+ slope_offset = lerpf(slope_offset,height,blend)
+ var local_normal := global_basis.orthonormalized().inverse()*slope_normal
+ slope_pose_grade = -Vector2(local_normal.x,local_normal.z)/maxf(.55,local_normal.y)
+
+func slope_y(at: Vector3) -> float:
+ var offset := at-slope_origin
+ return slope_origin.y-(offset.x*slope_normal.x+offset.z*slope_normal.z)/maxf(.55,slope_normal.y)
+
+func walking_slope(actor: Node, mode: String) -> bool:
+ if not actor is CharacterBody3D or not actor.is_on_floor() or mode not in ["walk","run","sprint","crouch_walk"] or feet.run_turn: return false
+ return absf(actor.get_floor_normal().x)>.025 or absf(slope_normal.x)>.04
+
+func slope_foot_lock(active: bool, mode: String, delta: float) -> void:
+ var travel := global_position-slope_step_origin
+ slope_step_origin = global_position
+ if not active:
+  slope_locks.fill(null)
+  slope_step_weight = 0.0
+  if mode=="idle": slope_step_phase = 0.0
+  return
+ var actor := get_parent() as CharacterBody3D
+ var direction := signf(actor.velocity.x)
+ if direction!=slope_step_direction or travel.length()>.35:
+  slope_locks.fill(null)
+  slope_step_phase = 0.0
+  slope_step_weight = 0.0
+ slope_step_direction = direction
+ var uphill := slope_normal.x*direction < 0.0
+ var size_ratio := scale.x/(HEIGHT_METERS/SOURCE_HEIGHT)
+ var stride := (.69 if mode=="walk" else .58 if mode=="crouch_walk" else 1.26 if mode=="sprint" else 1.02)*size_ratio
+ if uphill: stride *= lerpf(1.0,.72,smoothstep(.22,.62,absf(slope_normal.x)))
+ var stance := .61 if mode in ["walk","crouch_walk"] else .47 if mode=="sprint" else .52
+ var forward := Vector3(slope_normal.y,-slope_normal.x,0).normalized()*direction
+ slope_step_phase = fposmod(slope_step_phase+maxf(0.0,travel.dot(forward))/stride,1.0)
+ var ground_grade := maxf(absf(slope_normal.x),absf(actor.get_floor_normal().x))
+ var target_weight := smoothstep(.025,.16,ground_grade)
+ slope_step_weight = move_toward(slope_step_weight,target_weight,delta*12.0)
+ # Reserve reach for the uphill leg without scaling either leg bone.
+ var hip_pose := rig.get_bone_global_pose(indices.hip)
+ var pelvis_height := .61 if mode=="crouch_walk" else .69 if mode=="walk" else .65
+ var pelvis_y := rig.to_global(hip_pose.origin).y
+ var lower := maxf(0.0,pelvis_y-global_position.y-pelvis_height*size_ratio)
+ hip_pose.origin -= rig.to_local(rig.global_position+Vector3.UP*lower*slope_step_weight)
+ rig.set_bone_global_pose(indices.hip,hip_pose)
+ for i in 2:
+  var prefix := "r_" if i==0 else "l_"
+  var phase := fposmod(slope_step_phase+i*.5,1.0)
+  var planted := phase < stance
+  var swing := smoothstep(0.0,1.0,inverse_lerp(stance,1.0,phase))
+  var half_step := stride*stance*.48
+  var hip := rig.to_global(_joint(prefix+"thigh"))
+  var sample := Vector3(hip.x,global_position.y,hip.z)+global_basis.orthonormalized().z*.11+forward*(lerpf(half_step,-half_step,phase/stance) if planted else lerpf(-half_step,half_step,swing))
+  if not planted: slope_locks[i] = null
+  var lock = slope_locks[i]
+  if lock==null:
+   var hit: Dictionary = actor.ray(sample+Vector3.UP*.4,sample-Vector3.UP*.42)
+   if hit.is_empty() or hit.normal.y<.65: continue
+   lock = {"point":hit.position+Vector3.UP*SOLE_CLEARANCE,"normal":hit.normal}
+  var target: Vector3 = lock.point
+  if not planted: target.y += sin(swing*PI)*(.10 if mode=="sprint" else .075 if mode=="run" else .053)
+  var foot := rig.get_bone_global_pose(indices[prefix+"foot"])
+  var local_normal: Vector3 = rig.global_basis.orthonormalized().inverse()*lock.normal
+  var toe_rest := rig.get_bone_global_rest(indices[prefix+"toes"])
+  var foot_rest := rig.get_bone_global_rest(indices[prefix+"foot"])
+  var toe_offset := foot_rest.affine_inverse()*toe_rest.origin
+  var foot_basis := Basis(Quaternion(Vector3.UP,local_normal.normalized()))*foot_rest.basis
+  foot_basis = foot.basis.slerp(foot_basis,slope_step_weight)
+  var ankle := foot.origin.lerp(rig.to_local(target)-foot_basis*toe_offset,slope_step_weight)
+  var knee := _joint(prefix+"thigh")+Vector3(0,-.20,.32)
+  _limb(prefix+"thigh",prefix+"shin",prefix+"foot",knee,ankle)
+  var solved := rig.get_bone_global_pose(indices[prefix+"foot"])
+  solved.basis = foot_basis
+  rig.set_bone_global_pose(indices[prefix+"foot"],solved)
+  if planted: slope_locks[i] = lock
+
+
+func clear_landing(sequence: int) -> void:
+ landing_seen = sequence
+ landing_elapsed = .25
+ landing_compression = 0.0
+
+func update_landing(body: CharacterBody3D, mode: String, delta: float) -> void:
+ if not body.is_on_floor() or mode not in ["jump","idle","walk","run","sprint","crouch","crouch_walk"]:
+  clear_landing(body.landing_sequence)
+  return
+ if landing_seen!=body.landing_sequence:
+  landing_seen = body.landing_sequence
+  landing_depth = clampf(body.landing_speed*.022,.028,.13)
+  landing_elapsed = 0.0
+ landing_elapsed = minf(.25,landing_elapsed+delta)
+ landing_compression = landing_depth*smoothstep(0.0,.052,landing_elapsed)*(1.0-smoothstep(.058,.24,landing_elapsed))
+
+func finish_pose(delta: float, use_sample_directly := false) -> void:
  # Blend local rotations/translations, preserving inherited bone lengths.
  var weight := 1.0
  if pose_initialized and delta>0:
   weight = minf(1.0,delta/maxf(delta,transition_left)) if transition_left>0 else 1-exp(-delta/.025)
   # Ladder contacts are world-anchored targets; extra lag would slide them.
-  if last_mode == "climb" and transition_left <= 0: weight = 1.0
+  if use_sample_directly or (last_mode == "climb" and transition_left <= 0): weight = 1.0
  var next: Array[Transform3D] = []
  for i in rig.get_bone_count():
   var target := rig.get_bone_pose(i)
   if pose_initialized and delta>0: target = rendered_pose[i].interpolate_with(target,weight)
+  if pose_initialized and delta>0 and not use_sample_directly and i in [indices.r_shin,indices.l_shin]:
+   var previous_rotation := rendered_pose[i].basis.orthonormalized().get_rotation_quaternion()
+   var next_rotation := target.basis.orthonormalized().get_rotation_quaternion()
+   var turn := previous_rotation.angle_to(next_rotation)
+   if turn > deg_to_rad(18.0):
+    target.basis = Basis(previous_rotation.slerp(next_rotation,deg_to_rad(18.0)/turn))
   next.append(target)
   rig.set_bone_pose(i,target)
  rendered_pose = next
@@ -328,9 +610,9 @@ func finish_pose(delta: float) -> void:
  var lowest := INF
  for name in ["r_foot","l_foot","r_toes","l_toes"]:
   var p := to_local(rig.to_global(_joint(name)))
-  lowest = minf(lowest,p.y)
+  lowest = minf(lowest,p.y-p.z*(stair_pose_grade+slope_pose_grade.y)-p.x*slope_pose_grade.x)
  rendered_lift = lerpf(rendered_lift,flight_lift,weight)
- model.position.y += SOLE_CLEARANCE+rendered_lift-lowest
+ model.position.y += SOLE_CLEARANCE+rendered_lift-lowest+slope_offset
 
 # Native vertical ladder: diagonal pairs (near hand + far foot, far hand + near
 # foot) alternate. Stance contacts stay on world rungs because the phase comes
@@ -359,7 +641,7 @@ func _climb_point(local: Vector2) -> Vector2:
 
 func climb_points(phase: float) -> Dictionary:
  var k := scale.x/(HEIGHT_METERS/SOURCE_HEIGHT)
- var pelvis := Vector2(.13*k,.96*k+.012*k*cos(phase*TAU*2))
+ var pelvis := Vector2(.13*k,.905*k+.012*k*cos(phase*TAU*2))
  var lean := deg_to_rad(3)
  var neck := pelvis+Vector2(sin(lean),cos(lean))*.43*k
  var shoulder := neck+Vector2(0,-.057*k)
@@ -474,7 +756,8 @@ func run_foot_lock(active: bool) -> void:
  for i in 2:
   var prefix := "r_" if i==0 else "l_"
   var toe := rig.to_global(_joint(prefix+"toes"))
-  var height := toe.y-ground
+  var sloped := slope_pose_grade.length_squared()>SLOPE_EPSILON*SLOPE_EPSILON
+  var height := toe.y-(slope_y(toe) if sloped else ground)
   if not active or height > RUN_CONTACT:
    run_locks[i] = null
    continue
@@ -484,6 +767,7 @@ func run_foot_lock(active: bool) -> void:
   var anchor: Vector3 = run_locks[i]
   var weight := 1.0-smoothstep(RUN_CONTACT*.4,RUN_CONTACT,height)
   var shift := Vector3(anchor.x-toe.x,0,anchor.z-toe.z)*weight
+  if sloped: shift.y = slope_y(toe+shift)-slope_y(toe)
   if shift.length_squared() < .0000001: continue
   var foot_pose := rig.get_bone_global_pose(indices[prefix+"foot"])
   var ankle := rig.to_global(foot_pose.origin)+shift
@@ -498,15 +782,32 @@ func run_foot_lock(active: bool) -> void:
 # stays fixed; only the elbow swings forward around the shoulder-wrist line.
 # Volumes approximate chest/breasts and hips plus the arm's own thickness.
 func arm_body_clearance(prefix: String,wrist_world: Vector3,elbow_world: Vector3) -> void:
- var pole := rig.to_local(elbow_world)
+ var upper := prefix+"upperarm"
+ var lower := prefix+"forearm"
+ var hand := prefix+"hand"
+ var shoulder_world := rig.to_global(_joint(upper))
+ var max_elbow_y := maxf(shoulder_world.y-.015,wrist_world.y-.12)
+ var initial_depth := arm_body_depth(prefix)
+ var initial_rise := maxf(0.0,rig.to_global(_joint(lower)).y-max_elbow_y)
+ if initial_depth <= .002 and initial_rise <= .001: return
  var wrist := rig.to_local(wrist_world)
- for attempt in 16:
+ var shoulder := _joint(upper)
+ var axis := (wrist-shoulder).normalized()
+ if axis.is_zero_approx(): return
+ var toward := rig.to_local(elbow_world)-shoulder
+ var best := toward
+ var best_cost := initial_depth+initial_rise*3.0
+ for degrees in [15,-15,30,-30,45,-45,60,-60,75,-75,90,-90,105,-105,135,-135,180]:
+  var candidate := toward.rotated(axis,deg_to_rad(degrees))
+  _limb(upper,lower,hand,shoulder+candidate,wrist)
   var depth := arm_body_depth(prefix)
-  if depth <= .002: return
-  # Down along the own flank and slightly forward: the upper arm hangs past
-  # the ribs and the forearm crosses below the chest towards the grip.
-  pole += Vector3(1.0 if prefix=="l_" else -1.0,-1,.45).normalized()*(depth+.03)
-  _limb(prefix+"upperarm",prefix+"forearm",prefix+"hand",pole,wrist)
+  var rise := maxf(0.0,rig.to_global(_joint(lower)).y-max_elbow_y)
+  if depth <= .002 and rise <= .001: return
+  var cost := depth+rise*3.0
+  if cost < best_cost:
+   best_cost = cost
+   best = candidate
+ _limb(upper,lower,hand,shoulder+best,wrist)
 
 # Deepest entry (metres, along the body depth) of the outer upper arm and the
 # forearm into the chest/breast and hip volumes; 0 when the arm is clear.

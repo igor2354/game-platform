@@ -33,6 +33,7 @@ func run():
   await process_frame
   check(dev._ui_overlays()[i].panel.is_visible_in_tree(),"shared page %d" % i)
  check(stage.combat.overlay.rows.has("reload_duration") and stage.combat.overlay.rows.has("camera_kick"),"existing shooting and recoil pages retained")
+ check(stage.combat.overlay.feature_toggles.has("spread_3d_enabled") and stage.combat.overlay.feature_toggles.has("spread_depth_enabled") and stage.combat.overlay.rows.has("spread_depth_ratio") and stage.combat.overlay.rows.has("spread_center_bias"),"3D spread controls visible in F2 weapon settings")
  ui.show_overlay(5)
  stage.player.set_current_health(24)
  ui._sync_health()
@@ -69,6 +70,11 @@ func run():
  stage.player.tuning.run_speed=456
  stage.combat.gun.tuning.reload_duration=3.1
  stage.camera_settings.zoom=1.2
+ stage.camera_settings.hud_ammo_memory_rpm=425.0
+ stage.camera_settings.hud_ammo_memory_rounds=55.0
+ stage.camera_settings.hud_ammo_memory_intervals=4.0
+ stage.camera_settings.hud_ammo_memory_enabled=false
+ stage.camera_settings.camera_close_zoom_3d=1.7
  stage.combat.zombie_settings.patrol_speed=110
  stage.ragdoll_settings.muscle_tension=.8
  var expected=snapshot(dev)
@@ -77,9 +83,13 @@ func run():
  var json=directory.path_join("roundtrip.json")
  check(dev.export_settings_file(json),"JSON export")
  stage.player.tuning.run_speed=333
+ stage.camera_settings.hud_ammo_memory_rpm=300.0
+ stage.camera_settings.camera_close_zoom_3d=1.25
  ui.load_all()
  check(snapshot(dev)==expected,"load all preserves all sections")
  stage.player.tuning.run_speed=222
+ stage.camera_settings.hud_ammo_memory_enabled=true
+ stage.camera_settings.camera_close_zoom_3d=1.35
  check(dev.import_settings_file(json) and snapshot(dev)==expected,"JSON full roundtrip")
  var bad=FileAccess.open(directory.path_join("bad.json"),FileAccess.WRITE)
  bad.store_string('{"format":"dead-platform-settings","version":1,"movement":{},"shooting":false,"camera":{}}')
