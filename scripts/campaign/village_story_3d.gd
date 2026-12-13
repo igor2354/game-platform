@@ -1,7 +1,8 @@
 extends Node3D
 
 const PROP := preload("res://scripts/core/world_prop_3d.gd")
-const THREATS := {"E01":[0],"E02":[0,2.5],"E03":[0,2.8],"E04":[0],"E05":[0,5.0],"E06":[0,1.8],"E07":[0,2.5]}
+const THREATS := {"E01":[0],"E02":[0,2.5],"E03":[0,2.8],"E04":[0],"E05":[0,5.0],"E06":[0,1.8],"E07":[0,2.5],"E08":[0],"E09":[0],"E10":[0,2.75],"E11":[0,2.3]}
+const DEFENSE_RANGE := 35.0
 const WAVE_SIDES := [[-1,-1,-1],[1,1,1,1],[-1,1,-1,1]]
 const TASKS := ["Найдите конвой · наблюдение с башни по желанию","Найдите STG-44 или идите к конвою","Подготовьтесь к обороне и запустите её у конвоя","Удерживайте позицию у конвоя","Заберите рацию и исправную деталь из машины конвоя","Почините двигатель","Положите рацию в грузовик","Садитесь в грузовик","Эвакуация завершена"]
 const PICKUP_COLORS := {"med":Color("82f8ae"),"loot":Color("84d7ff"),"weapon":Color("ffd47c"),"story":Color("ffacff")}
@@ -13,6 +14,7 @@ var interaction_left := 0.0
 var active_id := ""
 var wave := 0
 var defense_active := false
+var outside_defense := false
 var wave_delay := 0.0
 var wave_queue: Array = []
 var wave_enemies: Array[Node3D] = []
@@ -24,6 +26,8 @@ var heal_shortcut := ""
 var binocular := ColorRect.new()
 var status: Label
 var hint: Label
+var district: Label
+var section := -1
 var barrier: Node3D
 var evacuation: PanelContainer
 var departing := false
@@ -74,12 +78,23 @@ func _add_interface() -> void:
 	binocular.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	binocular.hide()
 	layer.add_child(binocular)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(24,132)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("101619d9")
+	style.border_color = Color("cda35d")
+	style.border_width_left = 3
+	style.set_content_margin_all(10)
+	panel.add_theme_stylebox_override("panel",style)
+	layer.add_child(panel)
+	var lines := VBoxContainer.new()
+	panel.add_child(lines)
+	district = Label.new()
+	district.add_theme_color_override("font_color",Color("edc688"))
 	status = Label.new()
-	status.position = Vector2(24,309)
-	layer.add_child(status)
 	hint = Label.new()
-	hint.position = Vector2(24,276)
-	layer.add_child(hint)
+	hint.add_theme_color_override("font_color",Color("ffdf98"))
+	for line in [district,status,hint]: lines.add_child(line)
 	var ending_layer := CanvasLayer.new()
 	ending_layer.layer = 75
 	add_child(ending_layer)
@@ -160,6 +175,7 @@ func _spawn(mark: Dictionary,offset: float) -> Node3D:
 	enemy.position = stage.geometry.point(mark.position)+Vector3(offset,0,0)
 	enemy.facing = mark.facing
 	stage.combat.add_child(enemy)
+	enemy.label.visible = stage.camera_settings.hud_telemetry_enabled
 	stage.combat.enemies.append(enemy)
 	return enemy
 
@@ -239,6 +255,16 @@ func _activate(id: String) -> void:
 
 func _process(dt: float) -> void:
 	if stage.paused or stage.player.health<=0: return
+	var g = stage.geometry
+	var h: float = (stage.player.position.x*g.U-g.ORIGIN.x)/g.H
+	var index := 0
+	while index+1<g.PLAN.SECTIONS.size() and h>=g.PLAN.SECTIONS[index+1][0]:
+		index += 1
+	if section!=index:
+		section = index
+		var number := "01.%d"%(section+1) if section<3 else "%02d"%(section-1)
+		district.text = "%s   /   %s"%[number,g.PLAN.SECTIONS[section][1].to_upper()]
+		_refresh()
 	if observed_at>0:
 		observed_at -= dt/maxf(.02,Engine.time_scale)
 		var convoy: Vector3 = stage.geometry.point(stage.geometry.world_point("05A",Vector2(18,-1.5)))
@@ -271,15 +297,21 @@ func _process(dt: float) -> void:
 				if not defense_active: stage.save_checkpoint(TASKS[progress])
 	if defense_active: _update_waves(dt)
 	var id := _nearest() if _can_act() else ""
-	hint.text = "[ E ]  "+_action_label(id) if id!="" else ""
+	hint.text = "[ %s ]  "%preload("res://scripts/ui/control_bindings.gd").caption("core_interact")+_action_label(id) if id!="" else ""
 	if active_id!="": hint.text = "%s · %.1f с" % [_action_label(active_id),interaction_left]
+	hint.visible = not hint.text.is_empty()
 
 func _action_label(id: String) -> String:
+	if id=="O02": return "Начать оборону конвоя"
 	if id=="O03": return ["Починить двигатель","Положить рацию в грузовик","Сесть и уехать"][clampi(progress-5,0,2)]
 	return stage.geometry.markers[id].label
 
 func _update_waves(dt: float) -> void:
-	if stage.player.global_position.distance_to(stage.geometry.point(stage.geometry.markers.O02.position))>35.0: return
+	var outside: bool = stage.player.global_position.distance_to(stage.geometry.point(stage.geometry.markers.O02.position))>DEFENSE_RANGE
+	if outside!=outside_defense:
+		outside_defense = outside
+		_refresh()
+	if outside: return
 	wave_delay -= dt
 	if wave_queue.is_empty() and wave_enemies.all(func(enemy): return not is_instance_valid(enemy) or enemy.health<=0):
 		if wave_delay>0: return
@@ -306,8 +338,21 @@ func _update_waves(dt: float) -> void:
 func _refresh() -> void:
 	for id in holders: holders[id].visible = _eligible(stage.geometry.markers[id])
 	holders["O03"].visible = progress<8
-	status.text = "%s · волна %d из 3" % [TASKS[3],wave] if defense_active else TASKS[progress]
-	if progress==6 and not collected.has("Q01"): status.text = "Найдите рацию для грузовика"
+	status.text = TASKS[progress]
+	if defense_active:
+		status.text = "Займите позицию у конвоя" if wave==0 else "%s · волна %d из 3"%[TASKS[3],wave]
+		if outside_defense: status.text = "Вернитесь к конвою для продолжения обороны"
+	elif section>6 and (not collected.has("Q01") or not collected.has("Q02")) and progress<7:
+		status.text = "Вернитесь к конвою за " + ("деталью двигателя" if not collected.has("Q02") else "рацией")
+	elif progress<5 and section==6:
+		status.text = "Заберите деталь из правого грузовика"
+		if not collected.has("Q01"): status.text += " и рацию с левого"
+	elif progress==5 and not collected.has("Q01"):
+		status.text = "Рация на крыше левого грузовика · ремонт уже доступен"
+	elif progress==6 and not collected.has("Q01"): status.text = "Найдите рацию на крыше левого грузовика конвоя"
+	elif progress==5 and section<12: status.text = "Дойдите до машины за окопами и почините двигатель"
+	elif progress<3 and section in [1,2]: status.text = "Пройдите траншеи · разрушьте преграду у бочки"
+	elif progress<2 and section in [3,4,5]: status.text = "Найдите конвой за деревней · STG-44 у въезда"
 
 func _show_evacuation() -> void:
 	stage.player.hide()
@@ -329,6 +374,7 @@ func _depart() -> void:
 	stage.player.model.weapon_pose.clear()
 	stage.player.velocity = Vector3.ZERO
 	hint.text = "Эвакуация"
+	hint.show()
 	var truck: Node3D = stage.geometry.evacuation_truck
 	var cab := truck.to_global(Vector3(7.1,1.35,-.20))
 	var entry := Vector3(cab.x-.65,truck.global_position.y+.025,0)
