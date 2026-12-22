@@ -1,5 +1,12 @@
 extends RefCounted
 const ART = preload("res://scripts/campaign/art.gd")
+# Quick release is opt-in. Never infer it from capacity or fire mode.
+const FEEDS := {
+	"stg44":{"ammo":"7,92×33","detachable":true,"action":"rack"},
+	"mp40":{"ammo":"9×19","detachable":true,"action":"open"},
+	"m1911":{"ammo":".45 ACP","detachable":true,"action":"release"},
+	"svt":{"ammo":"7,62×54R","detachable":true,"action":"release"}
+}
 const WEAPONS = [
 	{"id":"stg44","name":"STG-44","description":"Штурмовая винтовка. Универсальное оружие для боя на средней дистанции.","length":35.0,"axis":.22,"grip":.36,"front":.59,"trigger_y":.48,"support_y":.30,"barrel":.28,"stats":[.7,.7,.7,.6,.7],"values":{"damage":35.0,"rounds_per_minute":480.0,"magazine_capacity":30,"starting_reserve":180,"reload_duration":2.4,"fire_mode":0}},
 	{"id":"mp40","name":"MP-40","description":"Пистолет-пулемёт. Управляемая автоматическая стрельба на короткой дистанции.","length":31.0,"axis":.17,"grip":.32,"front":.64,"trigger_y":.49,"support_y":.32,"barrel":.25,"stats":[.5,.45,.65,.8,.8],"values":{"damage":25.0,"rounds_per_minute":540.0,"magazine_capacity":32,"starting_reserve":192,"reload_duration":2.2,"fire_mode":0}},

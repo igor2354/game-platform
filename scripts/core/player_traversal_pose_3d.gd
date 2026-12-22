@@ -49,14 +49,15 @@ static func vault(model: Node3D, actor: CharacterBody3D, t: float) -> void:
 	var forward := Vector3.RIGHT * float(route.direction)
 	var size: float = model.global_basis.get_scale().y * model.SOURCE_HEIGHT / model.HEIGHT_METERS
 	var load := smoothstep(.0,.17,t)
-	var rise := smoothstep(.115,.485,t)
-	var land := smoothstep(.59,1.0,t)
+	var rise := smoothstep(.19,.49,t)
+	var land := smoothstep(.70,1.0,t)
 	var reach := smoothstep(.0,.25,t) * (1.0-smoothstep(.33,.72,t))
 	var low := 1.0-smoothstep(.50,1.05,(edge.y-entry.y)/size)
 	var lean := (43.0+low*30.0)*reach + 14.0*smoothstep(.12,.48,t)
+	if route.free_hop: lean = 18.0*reach+12.0*sin(PI*t)
 	var torso := Basis(Vector3.RIGHT,deg_to_rad(lean))
 	# Drop the right shoulder toward the support, with the head looking ahead.
-	torso = torso * Basis(Vector3.BACK,deg_to_rad(17.0*reach))
+	if not route.free_hop: torso = torso * Basis(Vector3.BACK,deg_to_rad(17.0*reach))
 	model._aim("spine1","neck1",torso.y)
 	var neck: Transform3D = model.rig.get_bone_global_pose(model.indices.neck1)
 	neck.basis = Basis(Vector3.RIGHT,deg_to_rad(-lean*.68))*neck.basis
@@ -66,9 +67,13 @@ static func vault(model: Node3D, actor: CharacterBody3D, t: float) -> void:
 	var span := absf(exit.x-entry.x)
 	var approach := absf(edge.x-entry.x)
 	var advance := approach-.37*size
-	var hip := entry + forward*(advance*smoothstep(.03,.43,t)+(span-advance)*smoothstep(.265,1.0,t))
+	var hip := entry + forward*(advance*smoothstep(.03,.43,t)+(span-advance)*smoothstep(.29,.92,t))
 	var crouched := entry.y+size*(.97-(.14+.135*low)*load)
 	var peak := maxf(edge.y+.60*size,entry.y+1.08*size)
+	if route.free_hop:
+		crouched = entry.y+size*(.96-.13*load)
+		peak += .065*size
+		hip.x = lerpf(entry.x,exit.x,smoothstep(.11,.95,t))
 	hip.y = lerpf(lerpf(crouched,peak,rise),exit.y+.89*size,land)
 	var pelvis: Vector3 = model.rig.to_global(model._joint("pelvis"))
 	model.model.position += model.global_basis.inverse()*(hip-pelvis)
@@ -78,15 +83,21 @@ static func vault(model: Node3D, actor: CharacterBody3D, t: float) -> void:
 		var prefix := "r_" if leading else "l_"
 		var side := Vector3.BACK * (1.0 if leading else -1.0) * forward.x
 		_vault_boot(model,prefix,leading,hip,forward,side,entry,exit,edge,width,size,t)
-		_vault_arm(model,prefix,leading,forward,side,edge,width,size,t)
+		if route.free_hop:
+			var swing := sin(PI*t)*(.32 if leading else -.28)
+			model._aim(prefix+"upperarm",prefix+"forearm",Vector3(0,-.28,swing))
+			model._aim(prefix+"forearm",prefix+"hand",Vector3(0,.1+swing,.29))
+			model._aim(prefix+"hand",prefix+"hand_anchor",Vector3(0,.06+swing,.29))
+		else:
+			_vault_arm(model,prefix,leading,forward,side,edge,width,size,t)
 
 static func _vault_boot(model: Node3D, prefix: String, leading: bool, hip: Vector3,
 		forward: Vector3, side: Vector3, entry: Vector3, exit: Vector3, edge: Vector3,
 		width: float, size: float, t: float) -> void:
 	# Knees lead the ankles. Lift before crossing the lip, then unfold
 	# the leading leg while the trailing heel still clears the far edge.
-	var lift := smoothstep(.135,.43,t) if leading else smoothstep(.215,.52,t)
-	var lower := smoothstep(.60,.97,t) if leading else smoothstep(.73,1.0,t)
+	var lift := smoothstep(.115,.39,t) if leading else smoothstep(.18,.48,t)
+	var lower := smoothstep(.73,.98,t) if leading else smoothstep(.82,1.0,t)
 	var fold := lift*(1.0-lower)
 	var stride := lerpf(-.09,.27,smoothstep(.31,.60,t)) if leading else lerpf(-.32,.08,smoothstep(.48,.81,t))
 	var ankle := entry-forward*.05*size
@@ -97,7 +108,7 @@ static func _vault_boot(model: Node3D, prefix: String, leading: bool, hip: Vecto
 	var toe := Vector3.BACK.rotated(Vector3.RIGHT,-deg_to_rad(pitch))
 	var top := edge.y+size*(.080-toe.y*.165)
 	var folded_y := maxf(top,hip.y-(.33 if leading else .38)*size)
-	ankle.y = lerpf(lerpf(entry.y+.11*size,folded_y,lift),exit.y+.11*size,lower)
+	ankle.y = lerpf(lerpf(entry.y+.16*size,folded_y,lift),exit.y+.16*size,lower)
 	# Keep the boot behind the front face until the toes can pass above it.
 	var along := (ankle-edge).dot(forward)
 	var before := 1.0-smoothstep(top-.15*size,top,ankle.y)
@@ -121,7 +132,7 @@ static func _vault_arm(model: Node3D, prefix: String, support: bool, forward: Ve
 	var reach := smoothstep(.54,.87,t)
 	var fore := -.29*swing+.13*reach if support else .32*swing-.06*reach
 	var wrist := shoulder+size*(forward*fore+side*(.04+.16*swing)+Vector3.DOWN*(.49-.27*swing-.09*reach))
-	var grip := smoothstep(.0,.22,t)*(1.0-smoothstep(.33,.54,t)) if support else 0.0
+	var grip := smoothstep(.0,.16,t)*(1.0-smoothstep(.38,.54,t)) if support else 0.0
 	var palm := edge+forward*minf(width*.5,.10*size)+(side*.30+Vector3.UP*.035)*size
 	var axis := (forward+Vector3.DOWN*.25).normalized()
 	var length: float = model._joint(prefix+"hand").distance_to(model._joint(prefix+"hand_anchor"))*model.rig.global_basis.get_scale().x

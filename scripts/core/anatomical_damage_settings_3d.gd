@@ -3,7 +3,13 @@ extends Resource
 ## Native 3D only; kept separate from the shared 2D zombie profile.
 
 const SAVE_PATH := "user://core_anatomical_damage_3d.cfg"
+@export var balance_chance := 55.0
+@export var partial_head := true
+@export var head_piece_ratio := .42
 const PARAMS := [
+	["balance_chance","Шанс удержаться на ногах, %",0.0,100.0,1.0],
+	["head_piece_ratio","Порог фрагмента головы ×",.1,1.0,.01],
+	["limb_trauma", "Повреждение конечностей ×", 1.0, 10.0, .25],
 	["arm_detach_damage", "Рука: порог отделения", 100.0, 2000.0, 10.0],
 	["leg_detach_damage", "Нога: порог отделения", 200.0, 3000.0, 10.0],
 	["head_detach_damage", "Голова: порог отделения", 100.0, 1500.0, 10.0],
@@ -20,6 +26,7 @@ const PARAMS := [
 @export var geometric_wounds_enabled := true
 @export var corpse_hits_enabled := true
 @export var reactions_enabled := true
+@export var limb_trauma := 5.0
 @export var arm_detach_damage := 480.0
 @export var leg_detach_damage := 720.0
 @export var head_detach_damage := 300.0
@@ -31,7 +38,7 @@ const PARAMS := [
 @export var head_health_multiplier := 1.5
 
 func as_dictionary() -> Dictionary:
-	var values := {"enabled": enabled, "dismemberment_enabled": dismemberment_enabled, "corpse_hits_enabled": corpse_hits_enabled, "reactions_enabled": reactions_enabled,"penetration_enabled":penetration_enabled,"geometric_wounds_enabled":geometric_wounds_enabled}
+	var values := {"partial_head":partial_head,"enabled": enabled, "dismemberment_enabled": dismemberment_enabled, "corpse_hits_enabled": corpse_hits_enabled, "reactions_enabled": reactions_enabled,"penetration_enabled":penetration_enabled,"geometric_wounds_enabled":geometric_wounds_enabled}
 	for entry in PARAMS: values[entry[0]] = get(entry[0])
 	return values
 
@@ -39,7 +46,7 @@ func snapshot() -> Dictionary:
 	return as_dictionary()
 
 func apply_values(values: Dictionary) -> void:
-	for key in ["enabled", "dismemberment_enabled", "corpse_hits_enabled", "reactions_enabled","penetration_enabled","geometric_wounds_enabled"]:
+	for key in ["partial_head","enabled", "dismemberment_enabled", "corpse_hits_enabled", "reactions_enabled","penetration_enabled","geometric_wounds_enabled"]:
 		if values.get(key) is bool: set(key, values[key])
 	for entry in PARAMS:
 		var value = values.get(entry[0])

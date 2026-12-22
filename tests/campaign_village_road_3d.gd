@@ -39,7 +39,10 @@ func run() -> void:
 			for prop in stage.props_3d.fixtures.get_children():
 				if prop.is_barrel() and prop.blast_radius_multiplier>1: prop.arm()
 		if h>317.5 and p.is_on_floor(): break
-		if h>168 and h<190 and p.is_on_floor() and story._nearest() in ["Q01","Q02"]:
+		if story.defense_active:
+			story.wave_delay = 0
+			for enemy in story.wave_enemies: enemy.set_current_health(0)
+		if h>168 and h<190 and p.is_on_floor() and story._nearest() in ["O02","Q02"]:
 			story._activate(story._nearest())
 			print("got ",story.collected)
 		if i-last>320:

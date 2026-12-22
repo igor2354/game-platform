@@ -17,6 +17,7 @@ const SWITCHES := [
 	["p1_night_water_enabled", "Вода: анимация", "Пролог 1 · Фон", "Рябь и блики в русле; камни и берега сохраняют форму. Выключение сохраняет силу и темп."],
 	["blocking_overlay_enabled", "Блокинг поверх окружения", "Визуал", "Бирюзовый контур — реальные неподвижные коллизии; жёлтый — зоны лестниц и односторонние платформы. Заливка регулируется ниже. Не меняет физику и не включает остальную отладку F1."],
 	["player_scale_enabled", "Изменять общий размер героя", "Размер героя", "Равномерно меняет тело, оружие, коллизии и параметры движения. Базовые числа профиля сохраняются; уровень и камера прежние. Под тесным потолком или во время падения изменение ждёт безопасного места."],
+	["vertical_lead_enabled","Вертикальное упреждение 3D","Камера","Следить за направлением взгляда в бою и движением на лестнице."],
 	["camera_enabled", "Слежение камеры включено", "Камера", "Выключено: камера остаётся на месте. Настройки сохраняются до повторного включения."],
 	["camera_follow_ragdoll", "Следить за рэгдоллом игрока", "Камера", "При физическом падении камера следует за тазом модели, в том числе после ударной волны и смерти."],
 	["vertical_frame_enabled", "Перевод высоты только у края кадра", "Камера", "Высота кадра сохраняется на небольших перепадах и прыжках. При подходе к верхнему/нижнему краю камера плавно переводится и остаётся на новой высоте. Выключение возвращает непрерывное слежение."],
@@ -35,6 +36,8 @@ const SWITCHES := [
 	["forest_water_enabled", "Рябь и блики ручья", "Окружение", "Локальная анимация нарисованной воды. Игровой физики воды не добавляет."],
 	["hud_ammo_memory_enabled","Память магазина","HUD","После проверки R персонаж теряет счёт при слишком быстром темпе или большом числе выстрелов из ёмкого магазина."],
 ] + FOG.SWITCHES + HUD.SWITCHES
+@export var vertical_lead_enabled := true
+@export var vertical_lead := .12
 @export var camera_enabled := true
 @export var camera_follow_ragdoll := true
 @export var fog_enabled := true
@@ -109,6 +112,7 @@ const PARAMS := [
 	["follow_speed","Плавность: скорость слежения",0.0,30.0,.5,"/с","Камера"],
 	["vertical_frame_top","Перевод высоты: отступ сверху",0.0,40.0,.5,"% кадра","Камера"],
 	["vertical_frame_bottom","Перевод высоты: отступ снизу",0.0,40.0,.5,"% кадра","Камера"],
+	["vertical_lead","Упреждение по высоте",0.0,.22,.01,"экрана","Камера"],
 	["look_turn_duration","Плавность смены стороны · время",0.0,1.5,.05,"с","Камера"],
 	["pixel_size","Размер пикселя",1.0,16.0,1.0,"px экрана","Визуал"],
 	["world_pixel_size","Размер клетки на уровне",.5,8.0,.25,"ед./пиксель","Сетка уровня"],
@@ -144,6 +148,66 @@ const PARAMS := [
 @export var hud_enabled := true
 @export var hud_telemetry_enabled := false
 @export var hud_opacity := .94
+@export var hud_face_x := 0.012
+@export var hud_face_y := 0.02
+@export var hud_face_scale := 1.0
+@export var hud_face_visible := true
+@export var hud_line_x := 0.1
+@export var hud_line_y := 0.08
+@export var hud_line_scale := 1.0
+@export var hud_line_visible := true
+@export var hud_cue_x := 0.5
+@export var hud_cue_y := 0.4
+@export var hud_cue_scale := 1.0
+@export var hud_cue_visible := true
+@export var hud_objective_x := 0.98
+@export var hud_objective_y := 0.12
+@export var hud_objective_scale := 1.0
+@export var hud_objective_visible := true
+@export var hud_use_x := 0.5
+@export var hud_use_y := 0.22
+@export var hud_use_scale := 1.0
+@export var hud_use_visible := true
+@export var hud_props_x := 0.5
+@export var hud_props_y := 0.67
+@export var hud_props_scale := 1.0
+@export var hud_props_visible := true
+@export var hud_editor_key_x := 0.57
+@export var hud_editor_key_y := 0.015
+@export var hud_editor_key_scale := 1.0
+@export var hud_editor_key_visible := true
+@export var hud_locked_x := 0.5
+@export var hud_locked_y := 0.22
+@export var hud_locked_scale := 1.0
+@export var hud_locked_visible := true
+@export var hud_qte_x := 0.5
+@export var hud_qte_y := 0.14
+@export var hud_qte_scale := 1.0
+@export var hud_qte_visible := true
+@export var hud_tools_x := 0.43
+@export var hud_tools_y := 0.015
+@export var hud_tools_scale := 1.0
+@export var hud_tools_visible := true
+@export var hud_back_x := 0.98
+@export var hud_back_y := 0.015
+@export var hud_back_scale := 1.0
+@export var hud_back_visible := true
+@export var hud_fps_x := 0.5
+@export var hud_fps_y := 0.07
+@export var hud_fps_scale := 1.0
+@export var hud_fps_visible := true
+@export var hud_motion_x := 0.03
+@export var hud_motion_y := 0.22
+@export var hud_motion_scale := 1.0
+@export var hud_motion_visible := true
+@export var hud_guninfo_x := 0.03
+@export var hud_guninfo_y := 0.32
+@export var hud_guninfo_scale := 1.0
+@export var hud_guninfo_visible := true
+@export var hud_caption_x := 0.03
+@export var hud_caption_y := 0.4
+@export var hud_caption_scale := 1.0
+@export var hud_caption_visible := true
 @export var hud_health_visible := true
 @export var hud_health_x := 0.02
 @export var hud_health_y := 0.86
@@ -245,13 +309,16 @@ const LEGACY_3D_ANGLE_KEYS = ["camera_roof_adapt_3d","camera_yaw_3d","camera_pit
 func framing_values() -> Dictionary:
 	return {"zoom":zoom,"offset_x":offset_x,"offset_y":offset_y,"look_ahead":look_ahead,"follow_speed":follow_speed,"limit_to_level":limit_to_level,"camera_enabled":camera_enabled,"vertical_frame_enabled":vertical_frame_enabled,"vertical_frame_top":vertical_frame_top,"vertical_frame_bottom":vertical_frame_bottom}
 
+@export var debug_zones_3d := false
+
 func as_dictionary() -> Dictionary:
-	var values := {"scale_basis_version":2,"limit_to_level":limit_to_level,"character_linear_filter":character_linear_filter,"deform_mesh_debug":deform_mesh_debug}
+	var values := {"debug_zones_3d":debug_zones_3d,"scale_basis_version":2,"limit_to_level":limit_to_level,"character_linear_filter":character_linear_filter,"deform_mesh_debug":deform_mesh_debug}
 	for entry in SWITCHES: values[entry[0]] = get(entry[0])
 	for param in PARAMS: values[param[0]] = get(param[0])
 	for key in LEGACY_SKIN_KEYS+LEGACY_3D_ANGLE_KEYS: values[key] = get(key)
 	return values
 func apply_values(values: Dictionary) -> void:
+	if values.get("debug_zones_3d") is bool: debug_zones_3d=values.debug_zones_3d
 	for key in LEGACY_SKIN_KEYS+LEGACY_3D_ANGLE_KEYS:
 		if typeof(values.get(key)) == typeof(get(key)): set(key,values[key])
 	for entry in SWITCHES:

@@ -27,6 +27,7 @@ func run():
  var expected: Dictionary={}
  for key in names:
   var resource=load("res://resources/core/"+key+".tres").duplicate(true) if key!="ragdoll" else CoreRagdollSettings.new()
+  if key=="shooting": resource.select_model("stg44")
   resource.load_saved(directory.path_join(key+".cfg"))
   expected[key]=resource.as_dictionary()
  var menu=load("res://scenes/frontend.tscn").instantiate()
@@ -44,7 +45,7 @@ func run():
   var weapon_values: Dictionary=catalogue.WEAPONS[catalogue.index_for(id)].values
   for key in names:
    var wanted: Dictionary=expected[key].duplicate(true)
-   if key=="shooting": wanted.merge(weapon_values,true)
+   if key=="shooting": wanted.merge(wanted.models[id],true)
    check(actual[key]==wanted,"startup uses copied "+key+" for "+id)
   game.developer.developer_mode.set_enabled(true)
   var saved=snapshot(game)

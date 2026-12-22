@@ -8,8 +8,8 @@ func frames(n):
 func deflection(tension,stiffness):
  var stage=Stand.new()
  root.add_child(stage)
- stage.ragdoll_settings.muscle_tension=tension
- stage.ragdoll_settings.muscle_stiffness=stiffness
+ stage.ragdoll_settings.player_tension=tension
+ stage.ragdoll_settings.player_stiffness=stiffness
  var model=preload("res://scripts/core/player_3d_model.gd").new()
  stage.add_child(model)
  model.animate("idle",0,1)

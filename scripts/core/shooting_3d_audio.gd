@@ -13,6 +13,8 @@ var magazine_empty_audio: AudioStreamPlayer
 var reload_audio: AudioStreamPlayer
 var hit_audio: AudioStreamPlayer
 var kill_audio: AudioStreamPlayer
+var flesh_audio: AudioStreamPlayer
+var flesh_variants: Array[AudioStreamWAV] = []
 var reload_sounds := {}
 var inspect_sounds := {}
 var inspect_audio: AudioStreamPlayer
@@ -34,6 +36,11 @@ func _ready() -> void:
  reload_audio = voices.reload_out
  hit_audio = voices.hit
  kill_audio = voices.kill
+ flesh_audio = AudioStreamPlayer.new()
+ flesh_audio.max_polyphony = 4
+ voices.flesh = flesh_audio
+ add_child(flesh_audio)
+ for variant in 3: flesh_variants.append(flesh_layer(variant))
  procedural_shot = shot_audio.stream
  procedural_empty = magazine_empty_audio.stream
  inspect_audio = AudioStreamPlayer.new()
@@ -41,6 +48,44 @@ func _ready() -> void:
  for cue in ["grip","lift","seat"]:
   inspect_sounds[cue] = CoreCombatAudio.make_stream("inspect_"+cue)
 func capacity() -> int: return clampi(tuning.magazine_capacity,1,150)
+
+# Short damped body transient followed by uneven, wet impacts. The zombie's
+# spatial voice remains separate. Neither layer receives the kill flag.
+static func flesh_layer(variant: int) -> AudioStreamWAV:
+ var noise := RandomNumberGenerator.new()
+ noise.seed = 389+variant
+ var wave := AudioStreamWAV.new()
+ wave.format = AudioStreamWAV.FORMAT_16_BITS
+ wave.mix_rate = 22050
+ var pcm := PackedByteArray()
+ pcm.resize(11024)
+ var low := 0.0
+ var high := 0.0
+ var next := 0
+ var pulse := 0.0
+ for i in 5512:
+  var t := float(i)/wave.mix_rate
+  if i==next:
+   pulse = noise.randf_range(.55,1.0)
+   next += noise.randi_range(95,480)
+  var white := noise.randf_range(-1,1)
+  low = lerpf(low,white,.095)
+  high = lerpf(high,white,.58)
+  var slap := (high-low)*(.38*exp(-155*t)+pulse*exp(-17*t))
+  var thump := sin(TAU*t*(72+variant*6+95*exp(-85*t)))
+  var value := (thump*.58+low*1.9)*exp(-23*t)+slap
+  pcm.encode_s16(i*2,roundi(tanh(value*1.55)*31000*minf(1,t*1200)))
+  pulse *= .984
+ wave.data = pcm
+ return wave
+
+func flesh() -> void:
+ if not tuning.sound_enabled: return
+ flesh_audio.stream = flesh_variants[cosmetic_rng.randi_range(0,2)]
+ flesh_audio.pitch_scale = time_pitch()*cosmetic_rng.randf_range(.89,1.09)
+ flesh_audio.volume_db = tuning.hit_volume+3
+ flesh_audio.play()
+
 func impact(killed: bool) -> void:
  if not tuning.sound_enabled: return
  var audio: AudioStreamPlayer = kill_audio if killed else hit_audio

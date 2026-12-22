@@ -49,7 +49,7 @@ func run() -> void:
   check(fx.last_impact.get("direction",Vector3.ZERO).dot(Vector3.RIGHT)>.999,id+" impact ignores later aim")
   check(fx.last_impact.get("normal",Vector3.ZERO).dot(Vector3.LEFT)>.8,id+" normal from collider")
   check(target.health<100,id+" ballistic damage preserved")
-  check(fx.bursts.size()>0,id+" original droplet polygons")
+  check(fx.residue.flying.size()>0,id+" airborne droplets")
   check(fx.tracers.size()==1 and fx.tracers[0].helper.stage()==2,id+" stationary terminal stage")
   if not fx.tracers.is_empty():
    var point: Vector3 = fx.tracers[0].bullet.position
@@ -71,7 +71,7 @@ func run() -> void:
  fx.clear()
  fx.impact({"collider":target,"position":target.position,"normal":Vector3.LEFT},Vector3.RIGHT,10,false,false)
  reticle.on_impact({},Vector3.RIGHT,10,false,true)
- check(fx.bursts.is_empty() and reticle.kill_marker_left==0,"corpse does not produce blood / kill marker")
+ check(fx.residue.flying.is_empty() and reticle.kill_marker_left==0,"corpse does not produce blood / kill marker")
  reticle.on_impact({},Vector3.RIGHT,0,true,true)
  check(reticle.kill_marker_left==.32,"live kill marker timer")
  scene.combat.aim_direction = Vector3.RIGHT
@@ -111,7 +111,7 @@ func run() -> void:
  reset.physical_keycode = KEY_F8
  root.push_input(reset,true)
  await frames(2)
- check(fx.casings.is_empty() and fx.trails.is_empty() and fx.chips.is_empty() and fx.bursts.is_empty() and fx.tracers.is_empty(),"F8 all effects")
+ check(fx.casings.is_empty() and fx.trails.is_empty() and fx.chips.is_empty() and fx.residue.flying.is_empty() and fx.tracers.is_empty(),"F8 all effects")
  check(gun.projectiles.is_empty() and reticle.kill_marker_left==0 and fx.smoke.heat.is_empty(),"F8 bullets/markers/heat")
  print("SHOOTING_3D_EFFECTS checks=",checks," failures=",failures)
  scene.queue_free()

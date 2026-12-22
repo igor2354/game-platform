@@ -535,7 +535,7 @@ func consume_manual_recoil(motion: Vector2,manual := true) -> void:
 	recoil_climb *= remaining.y
 	recoil_horizontal *= remaining.x
 	if manual and debt.length_squared() > .000001 and motion.length_squared() > .000001:
-		recoil_manual_grace = tuning.recoil_auto_input_grace
+		recoil_manual_grace = 0.0 if firing else tuning.recoil_auto_input_grace
 		# Motion left after paying recoil is an intentional change of aim.
 		# A deliberate retarget rebases the return point at the player's cursor,
 		# without moving it or querying any enemy/target positions.
@@ -700,7 +700,7 @@ func _tick_recoil(delta: float) -> void:
 	var response := tuning.ads_recoil_return if aiming else tuning.recoil_return
 	recoil_back *= exp(-response*delta)
 	recoil_burst_age += delta
-	var grace_delta := maxf(0,delta-recoil_manual_grace)
+	var grace_delta := delta if firing else maxf(0,delta-recoil_manual_grace)
 	recoil_manual_grace = maxf(0,recoil_manual_grace-delta)
 	var delay := tuning.ads_recoil_return_delay if aiming else tuning.hip_recoil_return_delay
 	var recovery := deg_to_rad(tuning.ads_recoil_climb_recovery if aiming else tuning.hip_recoil_climb_recovery)

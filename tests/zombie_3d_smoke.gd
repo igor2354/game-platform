@@ -8,6 +8,7 @@ func run() -> void:
  scene.set_process(false)
  scene.combat.set_process(false)
  var enemy = scene.combat.enemies[0]
+ enemy.tuning.second_wind_enabled = false
  var failures := 0
  scene.player.position = enemy.position+Vector3(-.9,0,0)
  enemy.facing = -1

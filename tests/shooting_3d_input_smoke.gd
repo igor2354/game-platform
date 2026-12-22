@@ -14,13 +14,20 @@ func run() -> void:
  root.add_child(scene)
  scene.combat.gun.tuning.sound_enabled = false
  await frames(5)
+ scene.combat.cursor_screen=Vector2(800,500)
+ var directions: Array[Vector3]=[]
+ scene.combat.gun.shot_fired.connect(func(_origin,axis): directions.append(axis))
  button(true)
  await frames(61)
+ var climb:float=scene.combat.gun.recoil.recoil_climb
+ var cursor_y:float=scene.combat.cursor_screen.y
  button(false)
  await frames(2)
  var gun = scene.combat.gun
  var failures := 0
  if gun.shots_fired<8 or gun.shots_fired>9: failures += 1
+ print("BURST climb ",rad_to_deg(climb)," cursor ",cursor_y," first/last ",directions.front(),directions.back())
+ if climb<=.02 or cursor_y>=495: failures+=1
  gun.magazine = 0
  var dry: int = gun.dry_clicks
  button(true)

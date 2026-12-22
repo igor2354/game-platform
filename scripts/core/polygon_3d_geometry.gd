@@ -11,6 +11,7 @@ var map_rects: Array[Rect2] = []
 var map_polygons: Array[PackedVector2Array] = []
 var map_landmarks: Array[Dictionary] = []
 var fog_rooms: Array[Rect2] = []
+var movement_zones: Array[Dictionary] = [] # Metres in the gameplay plane
 var foot_pads: Array[Dictionary] = []
 
 func point(p: Vector2, depth := 0.0) -> Vector3:

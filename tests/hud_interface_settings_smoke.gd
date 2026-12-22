@@ -29,7 +29,7 @@ func _run() -> void:
 	panel.backdrop_opacity_slider.value=55
 	panel._update_preview()
 	_check(panel.preview_panels[0].get_theme_stylebox("panel") is StyleBoxFlat,"preview backing enabled")
-	_check(panel.preview_cartridges.visible and panel.preview_ammo_total.text=="Всего 34","default ammo preview uses icons and total")
+	_check(panel.preview_cartridges.visible and panel.preview_ammo_total.text=="Запас 24","default ammo preview uses icons and reserve")
 	panel.ammo_total_toggle.button_pressed=false
 	_check(panel.preview_cartridges.visible and not panel.preview_ammo_total.visible,"total toggle only hides the total")
 	panel.ammo_icons_toggle.button_pressed=false

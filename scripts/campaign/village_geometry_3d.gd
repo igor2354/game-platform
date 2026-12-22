@@ -54,6 +54,8 @@ func _ready() -> void:
 		var shafts: Array[Rect2] = ladder_rects.filter(func(r: Rect2): return r.end.y>platform.end.y)
 		for segment in SURFACES.split(platform,shafts):
 			box(segment,TERRAIN_DEPTH,Color("508e86"))
+			var on_truck := is_equal_approx(platform.position.y,ORIGIN.y-1.9*H)
+			get_child(-1).set_meta("foot_surface","metal" if on_truck else "wood")
 	for rect in ladder_rects:
 		for x in [rect.position.x,rect.end.x]: box(Rect2(x-2,rect.position.y-72,4,rect.size.y+72),.08,Color("ab985f"),false,-.45)
 		for y in preload("res://scripts/core/ladder_geometry.gd").rung_levels(rect): box(Rect2(rect.position.x,y,rect.size.x,2),.08,Color("ab985f"),false,-.45)

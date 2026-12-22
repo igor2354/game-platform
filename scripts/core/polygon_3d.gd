@@ -20,9 +20,13 @@ var camera_overlay: CoreMovementOverlay
 var hud: Label
 var inspection := false
 var camera_close_blend := 0.0
+var pack
+var body_loot := preload("res://scripts/campaign/field_loot_3d.gd").new()
 var paused := false
 var respawns := 0
+var look_target := 1.0
 var look_direction := 1.0
+var look_velocity := 0.0
 var camera_fire_left := 0.0
 var combat_framing := 0.0
 var retreat_framing := 0.0
@@ -53,10 +57,53 @@ var bullet_time_actions: CanvasLayer
 var anatomical_settings: Resource
 var death_menu: CanvasLayer
 
+# Decorative stairs are normally traversed by StairMotion3D. A fallen enemy
+# needs real treads, then a continuous walking surface as it stands back up.
+const TREADS := 1<<20
+const RAMP := 1<<21
+var enemy_stairs := {}
+
+func stair_support(at:Vector3) -> int:
+	if not "stair_flights" in geometry: return 0
+	for i in geometry.stair_flights.size():
+		var flight:PackedVector3Array = geometry.stair_flights[i]
+		var top := flight[0] if flight[0].y>flight[1].y else flight[1]
+		var bottom := flight[1] if top==flight[0] else flight[0]
+		var span := bottom-top
+		if absf(span.x)<.1: continue
+		var t := (at.x-top.x)/span.x
+		if t< -3.0/absf(span.x) or t>1.0 or at.y<top.lerp(bottom,maxf(0,t)).y-.12: continue
+		if not enemy_stairs.has(i):
+			enemy_stairs[i] = true
+			var step := span/18.0
+			for j in 18:
+				var center := top+step*j+Vector3(step.x*.5,-.04,0)
+				add_stair_shape(TREADS,center,absf(step.x),0)
+			var angle := atan(span.y/span.x)
+			add_stair_shape(RAMP,(top+bottom)*.5+Vector3.DOWN.rotated(Vector3.BACK,angle)*.04,span.length(),angle)
+		return TREADS
+	return 0
+
+func add_stair_shape(layer_id:int,center:Vector3,width:float,angle:float) -> void:
+	var stair := StaticBody3D.new()
+	stair.collision_layer = layer_id
+	stair.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(width,.08,1.3)
+	shape.shape = box
+	stair.add_child(shape)
+	stair.position = center
+	stair.rotation.z = angle
+	add_child(stair)
+
 func campaign_controls_locked() -> bool:
 	return false
 
 func _ready() -> void:
+	pack = preload("res://scripts/core/pack_3d.gd").new()
+	body_loot.pack = pack
+	body_loot.inventory = pack.items
 	RenderingServer.set_default_clear_color(Color("1c252d"))
 	preload("res://scripts/ui/control_bindings.gd").access(get_tree(),load_user_settings)
 	player.geometry = geometry
@@ -74,6 +121,9 @@ func _ready() -> void:
 	movement_overlay = CoreMovementOverlay.new()
 	movement_overlay.hosted = true
 	movement_overlay.groups.erase("Здоровье")
+	movement_overlay.groups.append("Среда 3D")
+	movement_overlay.groups.append("Инвентарь")
+	movement_overlay.groups.append("Аптечки")
 	movement_overlay.params = CoreMovementSettings.PARAMS.filter(func(p): return p[6] not in ["Здоровье","Частицы и эффекты"])
 	movement_overlay.settings = player.tuning
 	movement_overlay.defaults = defaults
@@ -124,6 +174,9 @@ func _ready() -> void:
 	add_child(fog_of_war)
 	sole_effects_3d = preload("res://scripts/core/sole_effects_3d.gd").new()
 	add_child(sole_effects_3d)
+	var movement_audio = preload("res://scripts/core/sofia_audio_3d.gd").new()
+	movement_audio.name = "SofiaAudio"
+	add_child(movement_audio)
 	prop_prompt = Label.new()
 	prop_prompt.position = Vector2(24,224)
 	prop_prompt.hide()
@@ -140,8 +193,13 @@ func _ready() -> void:
 	game_hud = preload("res://scripts/core/game_hud.gd").new()
 	game_hud.stage = self
 	hud_layer.add_child(game_hud)
+	var portrait = preload("res://scripts/core/hero_portrait.gd").new()
+	portrait.stage = self
+	hud_layer.add_child(portrait)
+	game_hud.attach_common.call_deferred(portrait)
 	death_menu = preload("res://scripts/ui/pause_menu.gd").new()
 	death_menu.handles_keyboard = true
+	death_menu.console_input = developer.pause_input
 	add_child(death_menu)
 	death_menu.resume_requested.connect(resume_game)
 	death_menu.restart_requested.connect(_restart_level)
@@ -151,10 +209,12 @@ func _ready() -> void:
 	)
 	death_menu.add_debug_weapons(preload("res://scripts/campaign/catalog.gd").WEAPONS,
 		func(): return combat.gun.weapon_id, combat.loadout.debug_equip, combat.gun.refill_ammunition)
+	death_menu.add_resource_refill(developer.refill_resources)
 	doors_3d = preload("res://scripts/core/doors_3d.gd").new()
 	add_child(doors_3d)
 	var visibility_3d=preload("res://scripts/core/blocking_visibility_3d.gd").new()
 	add_child(visibility_3d)
+	add_child(pack)
 	update_camera(1.0)
 
 func _restart_level() -> void:
@@ -177,6 +237,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.is_pressed(): get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if pack.visible: return
 	if is_instance_valid(death_menu) and death_menu.death_mode: return
 	if map_panel.visible and (event.is_action_pressed("core_map") or event.is_action_pressed("core_pause")):
 		close_map()
@@ -212,6 +273,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not paused and not developer.developer_mode.enabled and not game_hud.editing:
 		if event.is_action_pressed("core_kick"):
+			props_3d.hold_kick("core_kick")
 			props_3d.queue_kick()
 			get_viewport().set_input_as_handled()
 			return
@@ -225,7 +287,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			doors_3d.interact()
 
 func _process(dt: float) -> void:
-	map_button.visible = camera_settings.map_enabled and not map_panel.visible and player.health>0
+	game_hud.update_interaction()
+	map_button.visible = false
 	if map_panel.visible and not camera_settings.map_enabled: close_map()
 	if player.health <= 0 and not death_menu.screen.visible:
 		death_menu.open_death()
@@ -249,6 +312,7 @@ func _refresh_control_labels() -> void:
 	control_labels.grab = CONTROLS.caption("core_grab")
 	control_labels.lift = CONTROLS.caption("core_lift")
 	control_labels.kick = CONTROLS.caption("core_kick") if CONTROLS.has_binding("core_kick") else "%s дважды" % control_labels.grab
+	if player.tuning.kick_charge_enabled: control_labels.kick += " / удержание"
 	control_labels.help = "%s движение · %s присесть/встать · %s подкат · %s ракурс · %s переход · %s старт" % [
 		control_labels.move,CONTROLS.caption("core_crouch"),CONTROLS.caption("core_slide") if CONTROLS.has_binding("core_slide") else CONTROLS.caption("core_crouch"),CONTROLS.caption("core_camera_view"),CONTROLS.caption("core_interact"),CONTROLS.caption("core_reset")]
 	map_button.text = "Карта уровня · %s" % CONTROLS.caption("core_map")
@@ -278,6 +342,8 @@ func framed_x(x: float, zoom: float) -> float:
 func camera_framing_zoom() -> float:
 	return maxf(.1,camera_settings.zoom)*lerpf(1.0,camera_settings.camera_close_zoom_3d,camera_close_blend)
 
+var vertical_bias := 0.0
+
 func update_camera(dt: float) -> void:
 	if not camera_settings.camera_enabled: return
 	var snap := not camera_initialized or dt>=1.0
@@ -290,12 +356,25 @@ func update_camera(dt: float) -> void:
 	var can_retreat: bool = is_instance_valid(combat) and player.health>0 and not player.model.death_ragdoll.active and not combat.holstered and combat.gun.tuning.weapon_enabled and not player.climbing and not player.grenades.busy() and not sprint_view
 	var retreat_view: bool = can_retreat and ((moving and player.velocity.x*combat.aim_facing<0.0) or (not moving and retreat_framing>.5))
 	if (combat_view or retreat_view) and not sprint_view: view_direction = combat.aim_facing
+	if player.climbing and is_instance_valid(combat):
+		# Ignore the horizontal snap to the ladder centre.
+		view_direction = combat.aim_facing
 	var combat_target := 1.0 if combat_view else 0.0
 	combat_framing = combat_target if snap else move_toward(combat_framing,combat_target,dt/.15)
 	retreat_framing = (1.0 if retreat_view else 0.0) if snap else move_toward(retreat_framing,1.0 if retreat_view else 0.0,dt/.20)
 	sprint_framing = (1.0 if sprint_view else 0.0) if snap else move_toward(sprint_framing,1.0 if sprint_view else 0.0,dt/.20)
-	if view_direction != 0.0:
-		look_direction = move_toward(look_direction,view_direction,2*dt/maxf(.001,camera_settings.look_turn_duration))
+	if view_direction != 0.0: look_target = view_direction
+	if snap:
+		look_direction = look_target
+		look_velocity = 0
+	else:
+		var turn_time := maxf(.46,camera_settings.look_turn_duration)
+		var gap := look_target-look_direction
+		var rate := 6.0/turn_time
+		var decay := exp(-rate*dt)
+		var impulse := look_velocity-rate*gap
+		look_direction = clampf(look_target+(-gap+impulse*dt)*decay,-1,1)
+		look_velocity = (look_velocity-rate*impulse*dt)*decay
 	var close_target := 1.0 if inspection else 0.0
 	camera_close_blend = close_target if snap else lerpf(camera_close_blend,close_target,1-exp(-10*dt))
 	if absf(camera_close_blend-close_target)<.001: camera_close_blend = close_target
@@ -314,6 +393,15 @@ func update_camera(dt: float) -> void:
 	var sprint_offset := maxf(normal_offset,screen_width*.16)
 	var horizontal := lerpf(lerpf(normal_offset,retreat_offset,retreat_framing),sprint_offset,sprint_framing)
 	var center: Vector3 = follow_position + Vector3(look_direction*horizontal/geometry.U/zoom,-camera_settings.offset_y/geometry.U/zoom,0)
+	var vertical_target := 0.0
+	if camera_settings.vertical_lead_enabled and not following_ragdoll and player.health>0:
+		if player.climbing:
+			vertical_target = clampf(player.velocity.y/1.6,-1,1)
+		elif combat_view and can_retreat:
+			var elevation: float = combat.aim_direction.y
+			vertical_target = signf(elevation)*smoothstep(.15,.95,absf(elevation))
+	vertical_bias = vertical_target if snap else lerpf(vertical_bias,vertical_target,1-exp(-dt*5))
+	center.y += vertical_bias*camera_settings.vertical_lead*get_viewport().get_visible_rect().size.y/geometry.U/zoom
 	var precise_framing := maxf(combat_framing,retreat_framing)
 	# Reserve the combat sightline even at a map edge (the Village starts
 	# very close to one). Ordinary exploration still uses the level bounds.
@@ -331,8 +419,9 @@ func update_camera(dt: float) -> void:
 		camera_center = camera_center.lerp(center,weight)
 		# Follow the interpolated avatar directly in combat. A world-space spring
 		# would add a different horizontal lag when retreating at the same speed.
-		camera_center.x = lerpf(camera_center.x,center.x,precise_framing)
-		if precise_framing<=0.0: camera_center.x = framed_x(camera_center.x,zoom)
+		camera_center.x = lerpf(camera_center.x,center.x,1.0-pow(1.0-precise_framing,dt*60.0))
+		# The target is already bounded. Clamping the interpolated centre again
+		# snaps the camera at the last frame of the retreat/aim transition.
 	camera.position = camera_center+view_basis.z*camera_settings.camera_distance_3d
 	camera.basis = view_basis
 	camera.size = get_viewport().get_visible_rect().size.y/geometry.U/zoom
@@ -351,6 +440,7 @@ func update_camera(dt: float) -> void:
 
 func build_map(layer: CanvasLayer) -> void:
 	map_button = Button.new()
+	map_button.hide()
 	map_button.text = "Карта уровня · M"
 	map_button.focus_mode = Control.FOCUS_NONE
 	layer.add_child(map_button)
@@ -437,6 +527,7 @@ func pause_game() -> void:
 	get_tree().paused = true
 
 func resume_game() -> void:
+	if death_menu.screen.visible and developer.developer_mode.enabled: developer.developer_mode.set_enabled(false)
 	paused = false
 	get_tree().paused = false
 	death_menu.close()

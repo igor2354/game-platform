@@ -10,6 +10,7 @@ var title_label: Label
 var restart_button: Button
 var death_mode := false
 var handles_keyboard := false
+var console_input: Callable
 var button_box: VBoxContainer
 var save_button: Button
 var can_save: Callable
@@ -133,6 +134,10 @@ func _close_debug() -> void:
 	button_box.show()
 	debug_button.grab_focus()
 
+func add_resource_refill(refill: Callable) -> void:
+	var all := _button(debug_box,"Пополнить все ресурсы",refill)
+	debug_box.move_child(all,2)
+
 func add_debug_weapons(catalog: Array, current: Callable, equip: Callable, refill: Callable) -> void:
 	weapons_box = VBoxContainer.new()
 	weapons_box.custom_minimum_size.x = debug_box.custom_minimum_size.x
@@ -164,6 +169,9 @@ func _close_weapons() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not handles_keyboard or not screen.visible or settings.visible or event.is_echo(): return
+	if not death_mode and console_input.is_valid() and console_input.call(event):
+		get_viewport().set_input_as_handled()
+		return
 	# GUI controls may consume side and middle buttons even when they don't
 	# activate a button. Handle shortcuts before GUI dispatch, but keep clicks
 	# on controls usable if the primary mouse button is also assigned.

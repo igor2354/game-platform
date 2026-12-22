@@ -3,6 +3,8 @@ render_mode cull_disabled, unshaded;
 
 // 0 soil, 1 timber, 2 iron, 3 crate. Same cutaway contract as blocking_3d.
 uniform int surface;
+uniform bool camp_bank = false;
+uniform vec4 camp_tint : source_color = vec4(0.0);
 uniform vec3 actor_center;
 uniform vec3 camera_direction;
 uniform bool cutaway = false;
@@ -52,6 +54,14 @@ void fragment(){
 		if(surface==2) c=mix(vec3(.20,.126,.069),vec3(.52,.38,.20),rock);
 		if(top) c*=1.55;
 		else if(n.y<-.6) c*=.24;
+	}
+	c=mix(c,camp_tint.rgb*(.28+rock*.73)*(top?1.35:.8),camp_tint.a);
+	if(camp_bank && !top){
+		vec2 layer=vec2(q.x,q.y+noise2(q*.83)*.22+rock*.12);
+		float strata=noise2(layer*vec2(1.7,18.));
+		float stones=smoothstep(.57,.74,noise2(layer*vec2(6.,10.))+.09*grain);
+		c*=.47+.61*strata+.28*rock;
+		c=mix(c,vec3(.135,.119,.099)*(.25+.96*rock),stones*.82);
 	}
 	ALBEDO=OUTPUT_IS_SRGB?sqrt(c*(.79+.27*grain)):c*(.79+.27*grain);
 }

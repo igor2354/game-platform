@@ -55,6 +55,8 @@ func run() -> void:
 	check(hero.position == position and hero.weapon.sway_clock == time,"physics and weapon timers freeze")
 	lab.pause_menu.settings_button.pressed.emit()
 	check(lab.pause_menu.settings.visible and paused,"settings opens while keeping pause")
+	var sound = lab.pause_menu.settings.tabs.get_node("Звук")
+	check(sound.find_children("*","HSlider",true,false).size()==3,"three pause sound sliders")
 	lab.pause_menu.settings.resolution_selector.select(1)
 	lab.pause_menu.settings.fullscreen_toggle.button_pressed = true
 	lab.pause_menu.settings.apply_button.pressed.emit()

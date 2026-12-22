@@ -41,10 +41,15 @@ func run() -> void:
 	story._activate("O02")
 	var contacts := {}
 	var totals := [0,0,0]
+	var checked := {}
 	for step in 5800:
 		await physics_frame
 		for enemy in story.wave_enemies:
 			if not is_instance_valid(enemy) or enemy.health<=0: continue
+			if not checked.has(enemy):
+				checked[enemy]=true
+				var x: float = stage.camera.unproject_position(enemy.global_position).x
+				check(x<0 or x>root.get_visible_rect().size.x,"wave enters offscreen "+str(x))
 			if enemy.state=="attack" or enemy.attack_left>0:
 				totals[story.wave-1]+=1
 				contacts[signf(enemy.home.x-p.position.x)] = true

@@ -31,6 +31,7 @@ func run() -> void:
    ref.reloading = false
    ref.dropped = 0
    gun.equip(entry.id)
+   gun.tuning.apply_values(entry.values)
    gun.tuning.sound_enabled = false
    gun.magazine = ref.magazine_ammo
    gun.reserve = ref.reserve_ammo
@@ -43,7 +44,10 @@ func run() -> void:
     ref.update_state(1.0/60,true)
     gun._physics_process(1.0/60)
     gun.tick_trigger(1.0/60,false,false,Vector3.ZERO,Vector3.RIGHT)
-    if gun.magazine!=ref.magazine_ammo or gun.reserve!=ref.reserve_ammo or absf(gun.reload_left-ref.reload_left)>.00001 or gun.reload_cues!=ref.reload_cues or drops[0]!=ref.dropped or not is_equal_approx(gun.movement_multiplier,ref.movement_multiplier): failures += 1
+    # 3D moves ammo at extraction/insertion, legacy 2D commits on the last tick.
+    if gun.magazine+gun.reserve+gun.retained!=ref.magazine_ammo+ref.reserve_ammo: failures+=1
+    if gun.reload_left<=0 and (gun.magazine!=ref.magazine_ammo or gun.reserve!=ref.reserve_ammo): failures+=1
+    if absf(gun.reload_left-ref.reload_left)>.00001 or gun.reload_cues!=ref.reload_cues or drops[0]!=ref.dropped or not is_equal_approx(gun.movement_multiplier,ref.movement_multiplier): failures += 1
     samples += 1
    ref.magazine_ammo = 0
    gun.magazine = 0

@@ -34,7 +34,8 @@ func _ready() -> void:
  zombie_overlay = stage.combat.zombie_overlay
  ragdoll_overlay = stage.ragdoll_overlay
  var layer := CanvasLayer.new()
- layer.layer = 40
+ layer.layer = 90
+ layer.process_mode = Node.PROCESS_MODE_ALWAYS
  add_child(layer)
  health_overlay = _view(player.tuning,movement_overlay,["Здоровье"],CoreMovementSettings.PARAMS,layer)
  particle_overlay = _view(player.tuning,movement_overlay,["Частицы и эффекты"],CoreMovementSettings.PARAMS,layer)
@@ -62,6 +63,8 @@ func _ready() -> void:
  developer_mode = CoreDeveloperMode.new()
  developer_mode.lab = self
  layer.add_child(developer_mode)
+ developer_mode.debug_toggle.button_pressed=stage.camera_settings.debug_zones_3d
+ developer_mode.debug_toggle.toggled.connect(func(on): stage.camera_settings.debug_zones_3d=on)
  bullet_page = preload("res://scripts/core/bullet_time_panel_3d.gd").new()
  bullet_page.name = "Замедление времени 3D"
  bullet_page.manager = stage.bullet_time
@@ -71,7 +74,25 @@ func _ready() -> void:
  damage_page.name = "Повреждения 3D"
  damage_page.settings = stage.anatomical_settings
  damage_page.settings_path = stage.anatomical_settings_path
- developer_mode.player_tabs.add_child(damage_page)
+ var injuries := TabContainer.new()
+ injuries.name="Повреждения 3D"
+ developer_mode.weapon_tabs.add_child(injuries)
+ damage_page.name="Анатомия"
+ injuries.add_child(damage_page)
+ shooting_overlay.tabs.get_node("Импакт").reparent(injuries)
+ var arsenal := VBoxContainer.new()
+ arsenal.name = "Выдача и боезапас"
+ developer_mode.weapon_tabs.add_child(arsenal)
+ developer_mode.ammo_button.reparent(arsenal)
+ var refill := Button.new()
+ refill.text = "Пополнить все ресурсы"
+ refill.pressed.connect(refill_resources)
+ arsenal.add_child(refill)
+ for entry in preload("res://scripts/campaign/catalog.gd").WEAPONS:
+  var issue := Button.new()
+  issue.text = "Выбрать   ·   "+entry.name
+  issue.pressed.connect(stage.combat.loadout.debug_equip.bind(entry.id))
+  arsenal.add_child(issue)
  get_viewport().size_changed.connect(func(): developer_mode.size = get_viewport().get_visible_rect().size)
  var workspace_content := developer_mode.panel.get_child(0)
  var workspace_scroll := ScrollContainer.new()
@@ -102,6 +123,7 @@ func _ready() -> void:
  controls.access(get_tree()).changed.connect(refresh_caption)
  refresh_caption.call()
  button.position = Vector2(24,24)
+ button.hide()
  button.pressed.connect(developer_mode.toggle)
  layer.add_child(button)
 
@@ -149,11 +171,70 @@ func developer_prepare() -> void:
  if player.grenades: player.grenades.cancel_charge()
  player.buffer = 0
  player.dash_held = Input.is_action_pressed("core_dash")
+func refill_resources() -> void:
+ developer_prepare()
+ var bag = stage.pack
+ var gun = stage.combat.gun
+ if player.field_action=="heal": bag.finish_action()
+ player.set_current_health(player.maximum_health())
+ player.heal_preview = 0
+ bag.med_delay_left = 0
+ bag.med_cooldown_left = 0
+ player.reserve = 1
+ player.exhausted = false
+ player.dash_lock = 0
+ player.slide_lock = 0
+ player.air_dash_used = false
+ var clock = stage.bullet_time
+ clock.cancel()
+ clock.resource = clock.resource_max
+ clock.last_trigger.clear()
+ clock.recent.clear()
+ player.grenades.count = maxi(player.grenades.count,maxi(5,roundi(player.grenades.tuning.grenade_starting_count)))
+ for grade in 4:
+  if not bag.medicine.has(grade): bag.medicine.append(grade)
+ gun.cancel_reload()
+ var owned := [bag.slot_id(1),bag.slot_id(2)]
+ owned.append_array(bag.items.keys())
+ for key in owned:
+  if not bag.gun_key(key): continue
+  var base:String = bag.model(key)
+  var cap:int = bag.defaults(base).magazine_capacity
+  bag.write_mag(key,"",cap)
+  if key==stage.combat.loadout.active:
+   gun.condition[base] = 100.0
+   gun.jams.erase(base)
+  else:
+   var data:Dictionary = stage.combat.loadout.copies[key]
+   data.condition = 100.0
+   data.jam = false
+ # Fill one stack per calibre first, then distribute the remaining cells.
+ var ids := [gun.weapon_id]
+ for base in bag.CATALOG.FEEDS:
+  if base!=gun.weapon_id: ids.append(base)
+ for pass_index in 4:
+  for base in ids:
+   var goal:int = gun.tuning.starting_reserve if gun.weapon_id==base else bag.defaults(base).starting_reserve
+   var missing:int = mini(maxi(goal,bag.STACK),(pass_index+1)*bag.STACK)-bag.rounds(base,"reserve")
+   if missing>0: bag.add_rounds(base,missing)
+
 func developer_refill() -> void:
  var gun = stage.combat.gun
  gun.refill_ammunition()
  if player.grenades: player.grenades.refill()
+func pause_input(event:InputEvent) -> bool:
+ if not event.is_pressed() or settings_dialog_open: return false
+ if developer_mode.enabled and event.is_action_pressed("core_pause"):
+  developer_mode.set_enabled(false)
+  return true
+ for action in ["core_developer","core_tuner","core_weapon_tuner","core_camera_tuner","core_zombie_tuner","core_concept_zombie_test"]:
+  if event.is_action_pressed(action): return handle_key(event)
+ return false
+
 func developer_pause() -> void:
+ if stage.death_menu.screen.visible:
+  stage.resume_game()
+  return
  stage.paused = not stage.paused
 func developer_debug(zones: bool,telemetry: bool) -> void:
  if is_instance_valid(debug_view): debug_view.visible = zones
@@ -181,6 +262,8 @@ func _update_camera(_instant := false) -> void:
  _settings_changed()
  stage.update_camera(1.0)
 func _settings_changed() -> void:
+ if is_instance_valid(developer_mode):
+  developer_mode.debug_toggle.button_pressed=stage.camera_settings.debug_zones_3d
  player.apply_health_limit()
  player.apply_feature_settings()
  stage.combat.gun.apply_tuning()
@@ -266,16 +349,20 @@ func import_settings_file(path: String) -> bool:
  stage.anatomical_settings.apply_values(result.values.anatomical_damage)
  _settings_changed()
  developer_mode.save_all()
- if stage.load_user_settings or stage.bullet_time_settings_path != CoreBulletTime3D.SAVE_PATH:
-  if stage.bullet_time.save_saved(stage.bullet_time_settings_path) != OK:
-   developer_mode.status.text = "Не удалось сохранить профиль замедления."
- if stage.load_user_settings or stage.anatomical_settings_path != "user://core_anatomical_damage_3d.cfg":
-  if stage.anatomical_settings.save_saved(stage.anatomical_settings_path) != OK:
-   developer_mode.status.text = "Не удалось сохранить профиль анатомических повреждений."
- bullet_page.call_deferred("_rebuild")
- damage_page.call_deferred("build")
  for overlay in _ui_overlays(): overlay._sync()
  return true
+
+func extra_profiles(save:bool) -> Array[String]:
+ var failures:Array[String]=[]
+ if stage.load_user_settings or stage.bullet_time_settings_path != CoreBulletTime3D.SAVE_PATH:
+  var result:int = stage.bullet_time.save_saved(stage.bullet_time_settings_path) if save else stage.bullet_time.load_saved(stage.bullet_time_settings_path)
+  if result!=OK and (save or result!=ERR_FILE_NOT_FOUND): failures.append("Замедление времени")
+ if stage.load_user_settings or stage.anatomical_settings_path != "user://core_anatomical_damage_3d.cfg":
+  var result:int = stage.anatomical_settings.save_saved(stage.anatomical_settings_path) if save else stage.anatomical_settings.load_saved(stage.anatomical_settings_path)
+  if result!=OK and (save or result!=ERR_FILE_NOT_FOUND): failures.append("Повреждения 3D")
+ bullet_page.call_deferred("_rebuild")
+ damage_page.call_deferred("build")
+ return failures
 
 func _disable_tree(node: Node) -> void:
  if node is BaseButton: node.disabled = true

@@ -40,8 +40,10 @@ func run():
   hud._process(0)
   check(hud.blocks.values().all(func(p): return p.size.y<=110),"compact block heights "+route)
   var block_count := 7 if native else 6
-  check(hud.blocks.size()==block_count and hud.texts.size()==block_count,"expected HUD blocks "+route)
+  check(hud.blocks.size()==block_count+hud.extra.size() and hud.texts.size()==block_count,"expected HUD blocks "+route)
   if native:
+   for id in ["face","line","cue","use","props","tools","motion","guninfo"]:
+    check(hud.extra.has(id) and hud.blocks.has(id),"editable "+id)
    check(not hud.blocks.bullet_time.visible,"Bullet Time is hidden before activation "+route)
    stage.bullet_time.resource *= .5
    hud._process(0)

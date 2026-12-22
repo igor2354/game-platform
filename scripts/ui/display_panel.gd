@@ -121,6 +121,7 @@ func _ready() -> void:
 	box.add_child(status)
 	_build_controls_tab()
 	_build_interface_tab()
+	preload("res://scripts/ui/sound_mix.gd").add_page(tabs)
 	refresh()
 	hide()
 
@@ -182,11 +183,12 @@ func _build_interface_tab() -> void:
 	ammo_icons_toggle.toggled.connect(func(_value): _update_preview())
 	controls.add_child(ammo_icons_toggle)
 	ammo_total_toggle = CheckButton.new()
-	ammo_total_toggle.text = "Общий боезапас"
+	ammo_total_toggle.text = "Запас патронов"
 	ammo_total_toggle.toggled.connect(func(_value): _update_preview())
 	controls.add_child(ammo_total_toggle)
 	var ammo_seconds_row := HBoxContainer.new()
 	controls.add_child(ammo_seconds_row)
+	ammo_seconds_row.hide() # Legacy profile value, reserve stays visible.
 	var ammo_seconds_label := Label.new()
 	ammo_seconds_label.text = "Показ общего счёта"
 	ammo_seconds_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -244,7 +246,7 @@ func _build_interface_tab() -> void:
 	preview_cartridges.custom_minimum_size.x = 120
 	ammo_column.add_child(preview_cartridges)
 	preview_ammo_total = preview_weapon.duplicate() as Label
-	preview_ammo_total.text = "Всего 34"
+	preview_ammo_total.text = "Запас 24"
 	preview_ammo_total.add_theme_font_size_override("font_size",19)
 	ammo_column.add_child(preview_ammo_total)
 	var note:=Label.new();note.text="Три варианта одного концепта локации для проверки читаемости.";note.add_theme_font_size_override("font_size",14);preview_column.add_child(note)

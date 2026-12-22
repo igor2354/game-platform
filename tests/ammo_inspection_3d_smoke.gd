@@ -62,10 +62,11 @@ func run() -> void:
 	gun.magazine = 10
 	gun.reserve = 24
 	await process_frame
-	check(not hud.blocks.ammo.visible, "ammo readout starts hidden")
+	hud._process(.01)
+	check(hud.blocks.ammo.visible and not hud.cartridges.visible and hud.texts.ammo.text=="Запас 24", "reserve visible without magazine")
 	await inspect()
 	var strip = hud.cartridges
-	check(strip.visible and strip.remembered and strip.rounds==10 and hud.texts.ammo.text=="Всего 34" and gun.reload_left==0, "holding R reveals ten icons and the total without a second magazine count")
+	check(strip.visible and strip.remembered and strip.rounds==10 and hud.texts.ammo.text=="Запас 24" and gun.reload_left==0, "holding R reveals ten icons and the reserve without a second magazine count")
 	hud.display_options.hud_ammo_icons = false
 	hud._process(0.0)
 	check(not strip.visible and hud.texts.ammo.visible, "runtime icon toggle leaves total visible")
@@ -80,7 +81,7 @@ func run() -> void:
 	check(strip.details_left >= 5.5-elapsed_after_glance-.09, "inspection uses the configured duration")
 	strip.details_left = .005
 	hud._process(.01)
-	check(strip.visible and not hud.texts.ammo.visible, "numbers time out while icons remain")
+	check(strip.visible and hud.texts.ammo.visible and hud.texts.ammo.text=="Запас 24", "reserve remains after inspection")
 	for i in 2:
 		gun.cooldown = 0.0
 		gun.fire(player.global_position + Vector3.UP, Vector3.UP)

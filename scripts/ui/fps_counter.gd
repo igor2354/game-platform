@@ -17,6 +17,10 @@ func refresh() -> void:
 func _process(delta: float) -> void:
 	var huds := get_tree().get_nodes_in_group("runtime_game_hud")
 	visible = options.show_fps and (huds.is_empty() or huds[0].settings.hud_telemetry_enabled)
-	label.position.y = 48 if not huds.is_empty() else 8
+	if huds.is_empty():
+		label.scale = Vector2.ONE
+		label.modulate = Color.WHITE
+		_layout()
+	elif not huds[0].extra.has("fps"): label.position.y = 48
 	remaining-=delta
 	if remaining<=0:label.text="FPS: %.0f"%Engine.get_frames_per_second();remaining=.25

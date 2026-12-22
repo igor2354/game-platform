@@ -15,12 +15,16 @@ func tick(player,dt,axis,vertical):
 		clear(player)
 		return false
 	if flight.is_empty():
-		if axis==0 or vertical==0 or not player.is_on_floor() or player.climbing or player.parkour.active or player.crouching or player.dash_left>0 or player.slide_left>0: return false
+		var solo: bool = geometry.stair_flights.size()==1
+		if axis==0 or (vertical==0 and not solo) or not player.is_on_floor() or player.climbing or player.parkour.active or player.crouching or player.dash_left>0 or player.slide_left>0: return false
 		for candidate in geometry.stair_flights:
 			for index in 2:
-				if player.position.distance_to(candidate[index])<=player.tuning.stairs_entry_radius/geometry.U and absf(player.position.y-candidate[index].y)<=player.tuning.stairs_entry_height/geometry.U and signf(axis)==signf(candidate[1-index].x-candidate[index].x) and signf(vertical)==(1.0 if index==0 else -1.0):
+				var remaining: float = (candidate[index].x-player.position.x)*signf(axis)
+				if solo and remaining>maxf(.015,absf(player.velocity.x)*dt): continue
+				if player.position.distance_to(candidate[index])<=player.tuning.stairs_entry_radius/geometry.U and absf(player.position.y-candidate[index].y)<=player.tuning.stairs_entry_height/geometry.U and signf(axis)==signf(candidate[1-index].x-candidate[index].x) and (solo or signf(vertical)==(1.0 if index==0 else -1.0)):
 					flight=candidate
 					progress=float(index)
+					if solo: progress=clampf(inverse_lerp(flight[0].x,flight[1].x,player.position.x),0,1)
 		if flight.is_empty(): return false
 		for body in geometry.stair_floors:
 			player.add_collision_exception_with(body)

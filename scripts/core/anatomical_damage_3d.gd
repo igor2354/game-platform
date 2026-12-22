@@ -34,6 +34,7 @@ func prepare(actor: CharacterBody3D, rig: Skeleton3D, mesh: Node, physics_rig: N
 	skeleton = rig
 	geometry = mesh
 	ragdoll = physics_rig
+	geometry.physical_rig=physics_rig
 	reset()
 	for bone in ragdoll.bodies:
 		bone.set_meta("damage_owner", host)
@@ -60,9 +61,65 @@ func prepare(actor: CharacterBody3D, rig: Skeleton3D, mesh: Node, physics_rig: N
 		area.add_child(collision)
 		live_hitboxes.append({"area":area,"shape":capsule,"start":start,"end":end,"part":part})
 
+var traces: Array[Node3D] = []
+var pool: MeshInstance3D
+var bleed_time := 0.0
+var probe_left := 0.0
+
+var local_damage := {}
+func debris(at: Vector3,direction: Vector3,tissue:=1.0) -> void:
+	var combat = ragdoll.stage.combat
+	combat.effects.residue.scatter(at,direction,combat.gun.tuning,tissue)
+
+func blood_shape() -> MeshInstance3D:
+	var piece := MeshInstance3D.new()
+	var shape := SphereMesh.new()
+	shape.radial_segments = 12
+	shape.rings = 5
+	shape.radius = 1
+	shape.height = 2
+	piece.mesh = shape
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("651519")
+	mat.roughness = .33
+	piece.material_override = mat
+	return piece
+
+func bleed(dt: float) -> void:
+	if not ragdoll.active or not ragdoll.stage.combat.gun.tuning.enemy_impact_enabled or (host.health>0 and not host.revival_pending):
+		pool = null
+		bleed_time = 0
+		return
+	probe_left -= dt
+	if probe_left>0 or bleed_time>16: return
+	probe_left = .25
+	var hip: PhysicalBone3D = ragdoll.bodies[0]
+	if hip.linear_velocity.length()>.32: return
+	var at := hip.global_position
+	var floor_hit := host.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at,at+Vector3.DOWN*.45,1))
+	if floor_hit.is_empty() or floor_hit.normal.y<.65: return
+	if is_instance_valid(pool) and pool.global_position.distance_to(floor_hit.position)>.35: return
+	bleed_time += .25
+	if bleed_time<1.5: return
+	if not is_instance_valid(pool):
+		pool = blood_shape()
+		ragdoll.stage.add_child(pool)
+		pool.add_to_group("anatomical_fragments_3d")
+		traces.append(pool)
+		pool.global_position = floor_hit.position+floor_hit.normal*.004
+		pool.rotation.z = atan2(-floor_hit.normal.x,floor_hit.normal.y)
+	var radius := .09+.52*sqrt((bleed_time-1.5)/14.5)
+	pool.scale = Vector3(radius,.009,radius*.7)
+
 func reset() -> void:
+	for trace in traces:
+		if is_instance_valid(trace): trace.queue_free()
+	traces.clear()
+	pool = null
+	bleed_time = 0
 	accumulated.clear()
 	detached.clear()
+	local_damage.clear()
 	if is_instance_valid(ragdoll): ragdoll.restore_segments()
 	hit_count = 0
 	stagger_cooldown = 0.0
@@ -71,6 +128,7 @@ func reset() -> void:
 	if is_instance_valid(geometry): geometry.reset()
 
 func tick(dt: float) -> void:
+	if is_instance_valid(ragdoll) and is_instance_valid(ragdoll.stage) and not ragdoll.stage.paused: bleed(dt)
 	stagger_cooldown = maxf(0.0, stagger_cooldown - dt)
 	if is_instance_valid(tuning) and (not tuning.enabled or not tuning.reactions_enabled):
 		movement_factor = 1.0
@@ -97,7 +155,7 @@ func resolve_part(point: Vector3, collider: Object = null) -> String:
 		return "torso" # Legacy direct damage calls without an anatomical hit.
 	if collider != null and collider.has_meta("damage_part"):
 		var named: String = collider.get_meta("damage_part")
-		if named in PARTS: return named
+		return named if named in PARTS else "torso"
 	if not point.is_finite(): return "torso"
 	var nearest := "torso"
 	var distance := INF
@@ -112,25 +170,45 @@ func resolve_part(point: Vector3, collider: Object = null) -> String:
 			nearest = part
 	return nearest
 
-func receive_hit(amount: float, point: Vector3, direction: Vector3, collider: Object = null) -> String:
+func receive_hit(amount: float, point: Vector3, direction: Vector3, collider: Object = null,tissue:=1.0) -> String:
 	var part := resolve_part(point, collider)
 	if not is_instance_valid(tuning) or not tuning.enabled or (host.health <= 0.0 and not tuning.corpse_hits_enabled): return part
 	if not is_finite(amount) or amount <= 0.0: return part
 	if detached.has(part): return part
 	hit_count += 1
 	accumulated[part] += amount
-	if tuning.reactions_enabled and (part.begins_with("thigh") or part.begins_with("shin")):
-		if accumulated[part] >= tuning.leg_slow_damage:
-			movement_factor = minf(movement_factor, 0.85)
-		if accumulated[part] >= tuning.leg_stumble_damage:
-			movement_factor = minf(movement_factor, 0.65)
-			if host.health > 0.0 and stagger_cooldown <= 0.0:
-				host.knock_down(0.65, direction.normalized() * 0.6)
-				stagger_cooldown = tuning.stumble_cooldown
+	var band:int = geometry.head_band(point) if part=="head" and tuning.partial_head else 0
+	if band>=geometry.head_limit and part=="head": return part
+	var key := part+str(band)
+	local_damage[key]=float(local_damage.get(key,0))+amount*tissue
+	var trauma: float = local_damage[key]
+	var leg := part.begins_with("thigh") or part.begins_with("shin") or part.begins_with("foot")
+	if part.ends_with("_L") or part.ends_with("_R"): trauma *= tuning.limb_trauma
+	var severing:bool = tuning.dismemberment_enabled and trauma>=detach_limit(part)
+	if tuning.reactions_enabled and leg and host.health>0:
+		if trauma>=tuning.leg_slow_damage: movement_factor=minf(movement_factor,.68)
+		if trauma>=tuning.leg_stumble_damage: movement_factor=minf(movement_factor,.65)
+		if not severing and not host.is_prone() and not host.crawling() and stagger_cooldown<=0:
+			var disable:bool = trauma>=tuning.leg_slow_damage and host.tuning.leg_crawl_enabled and host.survival_rng.randf()<host.tuning.leg_crawl_chance
+			if disable: host.leg_disabled=true
+			if disable or trauma>=tuning.leg_stumble_damage:
+				host.receive_leg_impact(point,direction,amount*tissue,disable)
+				stagger_cooldown=tuning.stumble_cooldown
 	if tuning.reactions_enabled and part == "head" and accumulated[part] >= tuning.head_detach_damage * .55 and host.health > 0.0:
 		host.stun_left = maxf(host.stun_left, 0.35)
-	if tuning.dismemberment_enabled and detach_limit(part) < INF and accumulated[part] >= detach_limit(part):
-		sever_part(part,direction)
+	if tuning.dismemberment_enabled and band>0:
+		if trauma>=tuning.head_detach_damage*tuning.head_piece_ratio and geometry.split_head(band,direction,tuning.fragment_impulse):
+			debris(point,direction,tissue)
+			host.revival_used=true
+			host.revival_pending=false
+			if host.health>0:
+				host.health=0
+				host.refresh()
+		elif amount>=35 and accumulated[part]==amount: debris(point,direction,tissue)
+	elif severing:
+		sever_part(part,direction,tissue)
+	elif tuning.dismemberment_enabled and amount>=35 and accumulated[part]==amount and point.is_finite():
+		debris(point,direction,tissue)
 	return part
 
 func receive_blast(amount: float, direction: Vector3, profile: CoreExplosionSettings) -> void:
@@ -143,10 +221,13 @@ func receive_blast(amount: float, direction: Vector3, profile: CoreExplosionSett
 		if accumulated.has(part) and not detached.has(part) and randf()<probability:
 			sever_part(part,direction)
 
-func sever_part(part: String, direction: Vector3) -> void:
+func sever_part(part: String, direction: Vector3,tissue:=1.0) -> void:
 	geometry.fragment_impulse = tuning.fragment_impulse
 	var fragment: RigidBody3D = geometry.sever(part, direction)
 	if fragment != null:
+		debris(fragment.global_position,direction,tissue)
+		for segment in geometry.detached:
+			if is_instance_valid(segment) and not segment.has_meta("damage_owner"): segment.set_meta("damage_owner",host)
 		fragment.set_meta("damage_owner", host)
 		fragment.set_meta("damage_part", part)
 		fragment.set_meta("detached_fragment", true)
@@ -159,7 +240,7 @@ func sever_part(part: String, direction: Vector3) -> void:
 			host.refresh()
 		if part.begins_with("thigh") or part.begins_with("shin"):
 			movement_factor = minf(movement_factor, 0.35)
-			if host.health > 0.0: host.knock_down(1.5, direction.normalized() * 0.5)
+			if host.health > 0.0: host.receive_leg_impact(fragment.global_position,direction,100*tissue,true)
 
 func detach_limit(part: String) -> float:
 	if part == "head": return tuning.head_detach_damage

@@ -32,7 +32,18 @@ func place(stage, p, z, distance: float, direction: float) -> void:
 
 func pelvis_y(z) -> float:
 	var visual = z.get_node("ZombieVisual")
-	return visual.skeleton.to_global(visual.skeleton.get_bone_global_pose(visual.skeleton.find_bone("pelvis")).origin).y
+	var rig: Skeleton3D = visual.skeleton
+	var pelvis := rig.find_bone("pelvis")
+	var rag = visual.ragdoll
+	# Outside modification_processed, Godot has restored the pre-physics pose.
+	if rag.active and rag.physical_pose.size()==rig.get_bone_count():
+		var point: Vector3 = rag.physical_pose[pelvis].origin
+		var parent := rig.get_bone_parent(pelvis)
+		while parent>=0:
+			point = rag.physical_pose[parent]*point
+			parent = rig.get_bone_parent(parent)
+		return rig.to_global(point).y
+	return rig.to_global(rig.get_bone_global_pose(pelvis).origin).y
 
 func run() -> void:
 	var stage = load("res://scenes/core/polygon_3d.tscn").instantiate()
@@ -69,9 +80,10 @@ func run() -> void:
 	p.shown_face=1.0
 	props.queue_kick()
 	await frames(25)
-	check(props.kick_hit and z.knockdown_left>0 and z.is_prone(),"forced fall outcome works")
+	check(props.kick_hit and z.knockdown_left>0 and z.is_prone() and z.has_node("BlastRecovery") and z.get_node("ZombieVisual").ragdoll.active,"forced fall outcome works")
 	var low := pelvis_y(z)
-	for i in 120:
+	for i in 240:
+		low = minf(low,pelvis_y(z))
 		if z.get_up_left>0: break
 		await frames(1)
 	check(z.get_up_left>0 and z.is_prone(),"fall ends in dedicated getting-up state")
@@ -82,6 +94,7 @@ func run() -> void:
 	for i in 32:
 		await frames(1)
 		var y := pelvis_y(z)
+		if absf(y-previous)>.2: print("jump ",i," ",previous," ",y," up ",z.get_up_left)
 		max_step=maxf(max_step,absf(y-previous))
 		previous=y
 		middle=y
@@ -133,12 +146,16 @@ func run() -> void:
 	await frames(2)
 	check(z.has_node("BlastRecovery"),"live zombie blast enters physical fall")
 	var last_physical: float=pelvis_y(z)
+	var last_base := last_physical
 	for i in 360:
 		if z.get_up_left>0: break
 		last_physical=pelvis_y(z)
+		var rig: Skeleton3D=z.get_node("ZombieVisual").skeleton
+		last_base=rig.to_global(rig.get_bone_global_pose(rig.find_bone("pelvis")).origin).y
 		await frames(1)
 	check(z.get_up_left>0 and z.is_prone(),"physical fall enters the same gradual recovery")
 	await frames(1)
+	print("Pelvis base ",last_base," rendered ",last_physical," recovery ",pelvis_y(z))
 	check(absf(pelvis_y(z)-last_physical)<.20,"physical fall to recovery keeps pelvis height (delta %.3f m)" % absf(pelvis_y(z)-last_physical))
 	for i in 180:
 		if not z.has_node("BlastRecovery") and z.get_up_left<=0: break

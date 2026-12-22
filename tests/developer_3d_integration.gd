@@ -32,7 +32,17 @@ func run():
   ui.show_overlay(i)
   await process_frame
   check(dev._ui_overlays()[i].panel.is_visible_in_tree(),"shared page %d" % i)
+ for model in ["m1911","svt","mp40","stg44"]:
+  check(stage.combat.overlay.rows.has("reload_normal_"+model) and stage.combat.overlay.rows.has("reload_drop_"+model),"normal and fast reload "+model)
+ check(stage.movement_overlay.rows.has("heal_rate") and stage.movement_overlay.feature_toggles.has("field_medic"),"field medicine controls")
  check(stage.combat.overlay.rows.has("reload_duration") and stage.combat.overlay.rows.has("camera_kick"),"existing shooting and recoil pages retained")
+ for key in ["focus_spread_3d","vertical_turn_3d","burst_rise_3d"]:
+  check(stage.combat.overlay.feature_toggles.has(key),"F2 switch "+key)
+ check(stage.combat.overlay.rows.has("focus_radius_3d"),"F2 focus radius")
+ check(stage.movement_overlay.rows.has("pack_search_seconds") and stage.movement_overlay.feature_toggles.has("pack_learning"),"inventory controls")
+ check(stage.movement_overlay.rows.has("kick_barrel_speed") and stage.movement_overlay.rows.has("prop_hop_ratio") and stage.movement_overlay.feature_toggles.has("prop_hop_enabled"),"F2 kick and adaptive jump")
+ for key in ["player_tension","player_stiffness","player_damping","muscle_tension","muscle_stiffness","muscle_damping"]:
+  check(stage.ragdoll_overlay.rows.has(key),"F2 joint control "+key)
  check(stage.combat.overlay.feature_toggles.has("spread_3d_enabled") and stage.combat.overlay.feature_toggles.has("spread_depth_enabled") and stage.combat.overlay.rows.has("spread_depth_ratio") and stage.combat.overlay.rows.has("spread_center_bias"),"3D spread controls visible in F2 weapon settings")
  ui.show_overlay(5)
  stage.player.set_current_health(24)
@@ -117,7 +127,16 @@ func run():
  event.physical_keycode=KEY_F4
  root.push_input(event,true)
  await process_frame
- check(ui.current_player_tab==1 and stage.combat.overlay.panel.is_visible_in_tree(),"actual F4 selects weapon settings")
+ check(ui.current_section==CoreDeveloperMode.Section.WEAPONS and ui.weapon_tabs.current_tab==0 and stage.combat.overlay.rows.has("wear_cooling") and stage.combat.overlay.feature_toggles.has("wear_enabled") and stage.combat.overlay.panel.is_visible_in_tree(),"actual F4 selects weapon settings")
+ ui.weapon_tabs.current_tab = 1
+ check(dev.damage_page.is_visible_in_tree() and not stage.combat.overlay.visible,"weapon damage page")
+ ui.weapon_tabs.current_tab = 2
+ check(ui.ammo_button.is_visible_in_tree() and ui.ammo_button.get_parent().get_children().any(func(b): return b is Button and b.is_visible_in_tree() and b.text=="Пополнить все ресурсы"),"weapon issue and refill")
+ for key in ["med_delay","med_cooldown","med_use_time","med_hp_0","med_hp_1","med_hp_2","med_hp_3","unpack_time"]:
+  check(stage.movement_overlay.rows.has(key),"supply control "+key)
+ root.push_input(event,true)
+ await process_frame
+ check(ui.weapon_tabs.current_tab==0 and ui.enabled,"F4 returns to shooting")
  stage.combat.overlay.tabs.current_tab=stage.combat.overlay.groups.find("Магазин")
  for i in 3: await process_frame
  var field=stage.combat.overlay.rows.reload_duration.number.get_line_edit()

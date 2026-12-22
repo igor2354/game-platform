@@ -60,6 +60,10 @@ static func read_file(path: String,defaults: Dictionary) -> Dictionary:
 		for key in merged:
 			if not source.has(key): continue
 			var value = source[key]
+			if key=="models" and section=="shooting":
+				var error := _merge_profile(merged[key],value,"shooting.models")
+				if not error.is_empty(): return {"error":error}
+				continue
 			if merged[key] is bool:
 				if not value is bool: return {"error":"%s.%s: нужно true или false." % [section,key]}
 			elif not (value is int or value is float) or not is_finite(float(value)):
@@ -67,6 +71,8 @@ static func read_file(path: String,defaults: Dictionary) -> Dictionary:
 			elif key == "fire_mode" and value != 0 and value != 1:
 				return {"error":"shooting.fire_mode: 0 — автоматический, 1 — одиночный."}
 			merged[key] = value
+		if section=="shooting" and not source.has("models"): merged.erase("models")
+		if section=="shooting" and not source.has("wear_enabled"): merged.erase("wear_enabled")
 		candidate.apply_values(merged)
 		values[section] = candidate.as_dictionary()
 		adjusted = adjusted or values[section] != merged

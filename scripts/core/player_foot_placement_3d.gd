@@ -20,11 +20,6 @@ func clear_contacts() -> void:
  normals.clear()
  moving = -1
 
-func limit_yaw(value: float) -> float:
- if anchors.is_empty(): return value
- for i in 2:
-  if i!=moving: value = yaws[i]+clampf(angle_difference(yaws[i],value),-1.05,1.05)
- return value
 func solve(m: Node3D,mode: String,dt: float,slope_gait := false) -> void:
  var desired := false
  var sloped: bool = m.slope_pose_grade.length_squared()>m.SLOPE_EPSILON*m.SLOPE_EPSILON
@@ -53,6 +48,7 @@ func solve(m: Node3D,mode: String,dt: float,slope_gait := false) -> void:
  var duration: float = settings.procedural_feet_3d_step_time if settings else .16
  var lift: float = settings.procedural_feet_3d_lift if settings else .045
  var stride: float = settings.procedural_feet_3d_stride if settings else .16
+ if absf(m.yaw_speed)>1.0: duration = minf(duration,.085)
  if run_turn or (mode == "run" and weight > 0):
   # Faster, longer pivot steps: the body may still carry running speed.
   duration = minf(duration,.1)

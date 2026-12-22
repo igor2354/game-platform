@@ -124,6 +124,7 @@ func detonate():
   stage.props_3d.ignite(global_position,tuning.explosion_radius/U)
  if tuning.explosion_audio_enabled:
   var audio=AudioStreamPlayer3D.new()
+  audio.bus = "Effects"
   audio.stream=CoreCombatAudio.make_stream("explosion")
   audio.volume_db=tuning.explosion_volume
   add_child(audio)

@@ -12,13 +12,14 @@ const ACTIONS := {
 	"core_crouch": ["Присесть", [KEY_C]],
 	"core_slide": ["Подкат", [], "Кнопка приседа во время спринта"],
 	"core_dash": ["Рывок", [KEY_ALT]],
+	"core_inventory": ["Инвентарь", [KEY_I]],
 	"core_interact": ["Взаимодействовать и подобрать", [KEY_E]],
 	"core_grab": ["Взять или отпустить предмет", [KEY_G]],
 	"core_lift": ["Поднять ящик", [KEY_G | KEY_MASK_SHIFT]],
-	"core_kick": ["Пинок", [], "Двойное нажатие кнопки захвата"],
+	"core_kick": ["Пинок", [], "Дважды нажмите кнопку захвата или удерживайте для зарядки"],
 	"core_fire": ["Огонь и бросок гранаты", [-MOUSE_BUTTON_LEFT]],
 	"core_aim": ["Прицеливание", [-MOUSE_BUTTON_RIGHT]],
-	"core_reload": ["Перезарядка / удержание для проверки магазина", [KEY_R]],
+	"core_reload": ["Перезарядка · дважды — сброс · удержание — проверка", [KEY_R]],
 	"core_fire_mode": ["Режим стрельбы", [KEY_B]],
 	"core_grenade": ["Граната", [KEY_T]],
 	"core_slot_primary": ["Основное оружие", [KEY_1, KEY_KP_1]],
@@ -191,6 +192,9 @@ func load_saved() -> Error:
 		if action=="core_pause" and pair==[0,0]: return ERR_INVALID_DATA
 		if pair[0]!=0 and pair[0]==pair[1]: return ERR_INVALID_DATA
 		values[action] = pair
+	# Preserve older profiles which already used I or a chord with I.
+	if not file.has_section_key("bindings","core_inventory") and not _conflict_in(values,"core_inventory",KEY_I).is_empty():
+		values.core_inventory = [0,0]
 	for action: String in ACTIONS:
 		for code: int in values[action]:
 			if not _conflict_in(values,action,code).is_empty(): return ERR_INVALID_DATA
