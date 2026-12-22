@@ -12,6 +12,7 @@ var stage: Node
 var settings: CoreCameraSettings
 var display_options: RefCounted
 var hud_font: SystemFont
+var extra := {}
 var blocks: Dictionary = {}
 var headings: Dictionary = {}
 var texts: Dictionary = {}
@@ -34,6 +35,7 @@ var status: Label
 var syncing := false
 var last_data: Dictionary = {}
 var cartridges := CARTRIDGES.new()
+var last_reload_tap := -10000
 var reload_pressed_at := -1
 var reload_weapon := ""
 var inspected_this_hold := false
@@ -271,7 +273,7 @@ func set_telemetry_enabled(value: bool) -> void:
  _apply_telemetry()
  _suppress_shot()
 func blocks_mouse_input(point: Vector2) -> bool:
- return editing or toolbar.get_global_rect().has_point(point)
+ return editing or (edit_button.visible and edit_button.get_global_rect().has_point(point)) or toolbar.visible and toolbar.get_global_rect().has_point(point)
 func _drag_input(event: InputEvent,id: String) -> void:
  if not editing: return
  if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
@@ -292,6 +294,7 @@ func move_block(id: String,point: Vector2) -> void:
  _changed()
  _sync_editor()
 func _input(event: InputEvent) -> void:
+ if stage is Node3D and stage.pack.visible: return
  if event.is_action("core_reload",true):
   if _reload_key(event): get_viewport().set_input_as_handled()
   return
@@ -363,6 +366,7 @@ func _update_hold(data: Dictionary) -> void:
   else: _show_checked_magazine(data.weapon_id,data.magazine)
 
 func _show_checked_magazine(weapon_id: String, rounds: int) -> void:
+ if stage is Node3D: stage.combat.gun.unknown.erase(weapon_id)
  cartridges.inspect(weapon_id,rounds,display_options.hud_ammo_seconds)
 
 func _reload_key(event: InputEvent) -> bool:
@@ -372,6 +376,10 @@ func _reload_key(event: InputEvent) -> bool:
   if stage is Node3D and stage.combat.inspection.active(): return true
   if not _can_use_reload(): return false
   var data := read_data()
+  if stage is Node3D and data.reloading and reload_weapon==data.weapon_id and Time.get_ticks_msec()-last_reload_tap<=stage.combat.gun.tuning.reload_double_ms:
+   last_reload_tap = -10000
+   stage.combat.gun.quick_release()
+   return true
   if not data.ammo_enabled or data.reloading: return false
   reload_pressed_at = Time.get_ticks_msec()
   reload_weapon = data.weapon_id
@@ -383,6 +391,7 @@ func _reload_key(event: InputEvent) -> bool:
  if reload_pressed_at >= 0 and not inspected_this_hold:
   if stage is Node3D:
    if stage.combat.gun.begin_reload():
+    last_reload_tap = Time.get_ticks_msec()
     stage.combat.reload_start = stage.combat.aim_direction
     stage.combat.reload_facing = stage.combat.aim_facing
   else: stage.player.weapon.request_reload()
@@ -393,7 +402,7 @@ func read_data() -> Dictionary:
  var native:=stage is Node3D
  var player=stage.player
  var gun=_gun()
- var id: String=gun.weapon_id if native else gun.equipped_weapon_id
+ var id: String=("" if gun.unarmed else gun.weapon_id) if native else gun.equipped_weapon_id
  var mag: int=gun.magazine if native else gun.magazine_ammo
  var reserve: int=gun.reserve if native else gun.reserve_ammo
  var capacity: int=gun.tuning.magazine_capacity if native else gun.capacity()
@@ -420,6 +429,7 @@ func _process(dt: float) -> void:
  last_data=read_data()
  var d:=last_data
  texts.health.text=String.num(d.health,3)+" / "+String.num(d.max_health,3)+" HP"
+ bars.health.preview = stage.player.heal_preview/maxf(1,d.max_health) if "heal_preview" in stage.player else 0.0
  bars.health.value=clampf(d.health/maxf(1,d.max_health),0,1)
  bars.stamina.value=d.stamina
  if bars.has("bullet_time"):
@@ -428,11 +438,18 @@ func _process(dt: float) -> void:
   texts.bullet_time.text = clock.manual_feedback_text()
   texts.bullet_time.visible = not texts.bullet_time.text.is_empty()
  texts.weapon.text=d.weapon
+ if stage is Node3D:
+  var gun = stage.combat.gun
+  if not gun.unarmed: texts.weapon.text += " · АВТ" if gun.tuning.fire_mode==0 else " · ОДН"
+  texts.weapon.self_modulate = gun.TINT[gun.grade(gun.weapon_id)]
+  if gun.jammed(): texts.weapon.text += " · КЛИН ["+CONTROLS.caption("core_reload")+"]"
  var paused: bool = stage.paused if stage is Node3D else get_tree().paused
  cartridges.advance(d.weapon_id,d.magazine,d.ammo_enabled and d.health>0 and not d.reloading,0.0 if paused else dt)
  _update_hold(d)
- var show_total: bool = display_options.hud_ammo_total and (editing or cartridges.details_left>0)
- texts.ammo.text="Всего %d" % d.total if show_total else "Перезарядка" if d.reloading else ""
+ var show_total: bool = display_options.hud_ammo_total and (editing or d.ammo_enabled)
+ var status := "Перезарядка" if d.reloading else ""
+ if stage is Node3D and stage.combat.gun.clearing: status = "Клин"
+ texts.ammo.text = ("Запас %d"%d.reserve+(" · " if status!="" else "") if show_total else "")+status
  texts.ammo.visible = not texts.ammo.text.is_empty()
  cartridges.display_rounds(d.magazine,editing,display_options.hud_ammo_icons)
  headings.ammo.visible = editing or texts.ammo.visible or cartridges.visible
@@ -443,10 +460,28 @@ func _process(dt: float) -> void:
 func _layout() -> void:
  if not toolbar: return
  var viewport:=get_viewport_rect().size
- toolbar.position=Vector2(maxf(8,(viewport.x-toolbar.size.x)*.5),12)
+ if not extra.has("tools"): toolbar.position=Vector2(maxf(8,(viewport.x-toolbar.size.x)*.5),12)
  editor.position=Vector2(maxf(8,(viewport.x-editor.size.x)*.5),62)
  for id in blocks:
   var panel: Control=blocks[id]
+  if extra.has(id):
+   var item: Control = extra[id]
+   if not is_instance_valid(item): continue
+   var extent := item.size.max(item.get_combined_minimum_size()).max(Vector2(82,30))
+   var zoom: float = minf(settings.get("hud_"+id+"_scale"),minf(viewport.x/extent.x,viewport.y/extent.y))
+   var pos := Vector2(settings.get("hud_"+id+"_x"),settings.get("hud_"+id+"_y"))
+   panel.size = extent
+   panel.scale = Vector2.ONE*zoom
+   panel.position = (viewport-extent*zoom)*pos
+   panel.visible = editing
+   item.scale = panel.scale
+   if id=="cue" and not editing:
+    item.position = (item.get_meta("anchor",Vector2.ZERO)+viewport*(pos-Vector2(.5,.4))).clamp(Vector2.ZERO,viewport-extent*zoom)
+   else: item.position = panel.position
+   var enabled: bool = settings.hud_enabled and settings.get("hud_"+id+"_visible")
+   item.modulate.a = (1.0 if editing else settings.hud_opacity if enabled else 0.0)
+   if id in ["tools","editor_key","back"]: item.visible = enabled and not editing
+   continue
   # Wrapped labels can report a transient tall minimum before receiving width.
   panel.size=Vector2(330,96) if id=="ammo" else Vector2(250,34) if id in ["stamina","bullet_time"] else Vector2(250,76)
   var factor: float=settings.get("hud_"+id+"_scale")
@@ -482,3 +517,90 @@ func reset_layout() -> void:
   if entry[0]!="hud_opacity": settings.set(entry[0],defaults.get(entry[0]))
  _sync_editor()
  _changed()
+
+func attach(id: String,title: String,item: Control) -> void:
+ if blocks.has(id): return
+ extra[id] = item
+ var proxy := PanelContainer.new()
+ proxy.add_theme_stylebox_override("panel",_style())
+ var caption := Label.new()
+ caption.text = title
+ caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ proxy.add_child(caption)
+ proxy.gui_input.connect(_drag_input.bind(id))
+ add_child(proxy)
+ proxy.hide()
+ blocks[id] = proxy
+ choice.add_item(title)
+ move_child(editor,-1)
+
+func attach_common(portrait) -> void:
+ attach("face","Портрет",portrait)
+ attach("line","Реплика",portrait.thought)
+ attach("cue","Знак речи",portrait.marker)
+ edit_button.reparent(self,false)
+ toolbar.reset_size()
+ edit_button.reset_size()
+ attach("tools","Телеметрия",toolbar)
+ attach("editor_key","Настройка HUD",edit_button)
+ attach("locked","Недоступный проход",stage.doors_3d.hint)
+ attach("qte","Последний шанс",stage.bullet_time_actions.hint)
+ attach("props","Предметы",stage.prop_prompt)
+ attach("motion","Телеметрия движения",stage.hud)
+ attach("guninfo","Телеметрия оружия",stage.combat.readout)
+ var fps = get_tree().root.get_node_or_null("FpsCounter")
+ if fps: attach("fps","Частота кадров",fps.label)
+ var action := Label.new()
+ action.name = "Interaction"
+ var charge := ProgressBar.new()
+ charge.name = "KickPower"
+ charge.show_percentage = false
+ charge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ charge.position = Vector2(0,27)
+ charge.size = Vector2(186,9)
+ charge.add_theme_stylebox_override("fill",_style().duplicate())
+ charge.get_theme_stylebox("fill").bg_color = Color("ffce79")
+ charge.hide()
+ action.add_child(charge)
+ action.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ action.add_theme_color_override("font_color",Color("ffdc91"))
+ action.add_theme_font_size_override("font_size",18)
+ action.add_theme_stylebox_override("normal",_style())
+ add_child(action)
+ attach("use","Действие",action)
+ _layout()
+
+func update_interaction() -> void:
+ if not extra.has("use"): return
+ var action: Label = extra["use"]
+ action.hide()
+ var bar:ProgressBar = action.get_node("KickPower")
+ bar.hide()
+ if editing or stage.paused or stage.player.health<=0: return
+ if stage.props_3d.charging:
+  if stage.props_3d.charge<=0: return
+  bar.value = stage.props_3d.charge*100
+  action.text = "  ПИНОК   ×%.2f  " % stage.props_3d.power
+  bar.show()
+  action.show()
+  return
+ if stage.player.field_action in ["approach","search"]: return
+ if stage.player.field_action!="":
+  action.text = "  %s   %d %%  "%["Перевязка" if stage.player.field_action=="heal" else "Обыск",stage.player.field_phase*100]
+  action.show()
+  return
+ if stage.campaign_controls_locked(): return
+ var door: Dictionary = stage.doors_3d.nearest()
+ var title: String = stage.pack.pickup_hint()
+ if title!="": pass
+ elif not door.is_empty():
+  var reason: String = stage.doors_3d._reason(door)
+  if reason!="": return
+  title = door.label
+ elif "story" in stage and is_instance_valid(stage.story) and stage.story.has_method("_nearest") and stage.story._can_act():
+  var key: String = stage.story._nearest()
+  if key!="": title = stage.story._action_label(key)
+ if title!="":
+  action.text = "  [ %s ]   %s  "%[CONTROLS.caption("core_interact"),title]
+  action.reset_size()
+  action.show()

@@ -16,6 +16,8 @@ func run() -> void:
  root.add_child(port)
  reference.tuning = CoreShootingSettings.new()
  port.tuning = reference.tuning.duplicate(true)
+ # Legacy recovery is still selectable in F2.
+ port.tuning.burst_rise_3d = false
  reference.recoil_rng.seed = 1924
  port.recoil_rng.seed = 1924
  port.point = reference.point

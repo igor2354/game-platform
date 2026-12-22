@@ -232,6 +232,7 @@ func _weapons() -> void:
 		_label(rows[index],Rect2(657,651+index*26,850,27),19,null,Color("8c877e"))
 	_button("back","‹  Назад",Rect2(40,820,220,58),func(): show_page("levels" if selected_mode == "campaign" else "main"))
 	if selected_mode != "campaign":
+		_button("movement_course","полигон-передвижения",Rect2(635,824,560,50),func(): launch(false,false,false,true))
 		_button("legacy_polygon","Полигон 2D · прежние системы",Rect2(635,760,560,48),func(): launch(false,true))
 	_button("apply","Применить  ›",Rect2(1270,820,290,58),func(): launch(selected_mode == "campaign"),true)
 
@@ -247,11 +248,12 @@ func continue_campaign() -> void:
 	selected_weapon = "m1911"
 	launch(true,false,true)
 
-func launch(campaign: bool, legacy := false,resume := false) -> void:
+func launch(campaign: bool, legacy := false,resume := false,course := false) -> void:
 	if busy or is_instance_valid(game): return
 	busy = true
 	stage.hide()
 	var scene_path := "res://scenes/main.tscn" if legacy else "res://scenes/core/polygon_3d.tscn"
+	if course: scene_path = "res://scenes/core/movement_course_3d.tscn"
 	if campaign: scene_path = "res://scenes/campaign/%s_3d.tscn" % selected_level
 
 
@@ -291,7 +293,10 @@ func launch(campaign: bool, legacy := false,resume := false) -> void:
 	back.focus_mode = Control.FOCUS_NONE
 	back.pressed.connect(return_to_menu)
 	game_bar.add_child(back)
-	var diagnostic_caption := _label((_mode_caption() if campaign else "ПОЛИГОН")+"   /   "+CATALOG.WEAPONS[CATALOG.index_for(selected_weapon)].name,Rect2(30,152,1200,43),25,game_bar)
+	var diagnostic_caption := _label((_mode_caption() if campaign else "полигон-передвижения" if course else "ПОЛИГОН")+"   /   "+CATALOG.WEAPONS[CATALOG.index_for(selected_weapon)].name,Rect2(30,152,1200,43),25,game_bar)
+	if not legacy:
+		game.game_hud.attach("back","Главное меню",back)
+		game.game_hud.attach("caption","Режим",diagnostic_caption)
 	diagnostic_caption.add_to_group("gameplay_telemetry")
 	page = "game"
 	busy = false
@@ -312,6 +317,7 @@ func return_to_menu() -> void:
 func restart_current_level() -> void:
 	if busy or not is_instance_valid(game): return
 	busy = true
+	var course := game.scene_file_path == "res://scenes/core/movement_course_3d.tscn"
 	var legacy := game.scene_file_path == "res://scenes/main.tscn"
 	var campaign := game.scene_file_path.begins_with("res://scenes/campaign/")
 	var from_checkpoint: bool = campaign and game.player.health<=0 and CHECKPOINTS.read(checkpoint_path).get("map")==selected_level
@@ -322,7 +328,7 @@ func restart_current_level() -> void:
 	await get_tree().process_frame
 	game = null
 	busy = false
-	launch(campaign,legacy,from_checkpoint)
+	launch(campaign,legacy,from_checkpoint,course)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(display_panel) and display_panel.visible: return

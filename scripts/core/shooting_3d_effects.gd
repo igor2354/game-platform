@@ -2,7 +2,7 @@ extends Node3D
 const GEO = preload("res://scripts/core/fx_geometry_3d.gd")
 const FLASH = preload("res://scripts/core/assault_muzzle_flash.gd")
 const TRACER = preload("res://scripts/core/projectile_tracer.gd")
-const BLOOD = preload("res://scripts/core/enemy_impact.gd")
+var residue := preload("res://scripts/core/impact_residue_3d.gd").new()
 const CHIPS = preload("res://scripts/core/terra_chips.gd")
 const CASE = preload("res://scripts/core/weapon_casing.gd")
 const U := 100.97598
@@ -12,7 +12,6 @@ var flash = FLASH.new()
 var flash_visual: MeshInstance3D
 var smoke = preload("res://scripts/core/muzzle_smoke_3d.gd").new()
 var tracers: Array[Dictionary] = []
-var bursts: Array[Dictionary] = []
 var chips: Array[Dictionary] = []
 var chip_source = CHIPS.new()
 var casings: Array[RigidBody3D] = []
@@ -27,6 +26,7 @@ var supports: Dictionary = {}
 func _ready() -> void:
  process_priority = 30
  combat = get_parent()
+ residue.setup(combat.stage)
  rng.randomize()
  casing_audio.rng.randomize()
  chip_source.random.randomize()
@@ -54,8 +54,7 @@ func clear() -> void:
   tracer.helper.free()
   tracer.node.queue_free()
  tracers.clear()
- for burst in bursts: burst.node.queue_free()
- bursts.clear()
+ residue.clear()
  for chip in chips: chip.node.queue_free()
  chips.clear()
  for casing in casings:
@@ -99,12 +98,8 @@ func impact(hit: Dictionary,direction: Vector3,_damage: float,target_hit: bool,_
  if normal.is_zero_approx(): normal = -direction
  last_impact = {"point":hit.position,"normal":normal,"direction":direction,"target_hit":target_hit}
  if target_hit:
-  if not combat.gun.tuning.enemy_impact_enabled: return
-  if bursts.size()>=BLOOD.MAX_BURSTS:
-   bursts[0].node.queue_free()
-   bursts.pop_front()
-  var data: Dictionary = BLOOD.create(Vector2.ZERO,Vector2(direction.x,-direction.y),combat.gun.tuning,rng)
-  bursts.append({"data":data,"point":hit.position,"node":GEO.node(self)})
+  if hit.get("suppress_blood",false) or not combat.gun.tuning.enemy_impact_enabled: return
+  residue.spray(hit.position,direction,combat.gun.tuning)
   return
  var kind := surface_material(hit.collider,hit.position,normal)
  if kind<0 or not combat.stage.player.tuning.terra_visuals_enabled: return
@@ -129,6 +124,7 @@ func casing_contact(_casing: RigidBody3D,kind: int,point: Vector3) -> void:
  casing_audio.last_level = casing_audio._next_variant(5,casing_audio.last_level)
  casing_audio.last_timbre = casing_audio._next_variant(5,casing_audio.last_timbre)
  var audio := AudioStreamPlayer.new()
+ audio.bus = "Effects"
  audio.stream = source if casing_audio.last_timbre==0 else casing_audio._filtered(source,casing_audio.last_timbre)
  audio.volume_db = minf(-3,settings.casing_volume)+linear_to_db(gain)+casing_audio.LEVEL_OFFSETS_DB[casing_audio.last_level]
  audio.pitch_scale = casing_audio.PITCHES[casing_audio.last_pitch]
@@ -178,12 +174,7 @@ func _physics_process(dt: float) -> void:
    helper.free()
    record.node.queue_free()
    tracers.remove_at(i)
- for i in range(bursts.size()-1,-1,-1):
-  var burst := bursts[i]
-  burst.data.life -= dt
-  if burst.data.life<=0 or not combat.gun.tuning.enemy_impact_enabled:
-   burst.node.queue_free()
-   bursts.remove_at(i)
+ residue.tick(dt,combat.gun.tuning)
  for i in range(chips.size()-1,-1,-1):
   var chip := chips[i]
   chip.data.life -= dt
@@ -222,13 +213,7 @@ func _process(_dt: float) -> void:
   record.node.mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,GEO.material(data.texture))
   GEO.quad(record.node.mesh,record.bullet.position,direction,direction.cross(Vector3.BACK),Rect2(data.destination.position/U,data.destination.size/U),data.source,data.texture.get_size(),Color(1,1,1,data.opacity))
   record.node.mesh.surface_end()
- for burst in bursts:
-  burst.node.mesh.clear_surfaces()
-  var polygons: Array[Dictionary] = BLOOD.polygons(burst.data)
-  if polygons.is_empty(): continue
-  burst.node.mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,GEO.material())
-  for polygon in polygons: GEO.polygon(burst.node.mesh,polygon.points,burst.point,Vector3.RIGHT/U,Vector3.DOWN/U,polygon.color)
-  burst.node.mesh.surface_end()
+
  draw_chips()
  draw_trails()
 func draw_flash() -> void:

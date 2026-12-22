@@ -4,18 +4,25 @@ extends CoreExplosionSettings
 
 const SAVE_PATH := "user://core_ragdoll.cfg"
 static var SWITCHES: Array = [
+	["hit_push_enabled","Импульс попадания","Манекен","Локальный толчок тела при поражении противника."],
 	["simulation_enabled", "Физика манекена включена", "Манекен", "Выключено: манекен замирает в текущей позе и не реагирует на попадания. Повторное включение продолжает симуляцию."]
 ] + CoreExplosionSettings.BLAST_SWITCHES + [
 	["hanging_enabled","Подвесные грузы включены","Подвесные грузы","Выключение замораживает только подвесные грузы и отключает обрыв. Повторное включение продолжает физику."],
 	["hanging_impact_enabled","Урон и сбивание грузом","Подвесные грузы","Отключает урон и сбивание от упавшего груза. Падение и физические столкновения сохраняются."],
 	["hanging_net_tear_enabled","Разрыв сетки при ударе","Подвесные грузы","При сильном ударе содержимое рассыпается, сетка рвётся и падает отдельными физическими участками. Изменение не собирает уже рассыпавшийся груз: используйте восстановление."]
 ]
+@export var hit_push_enabled := true
+@export var hit_push := 12.0
 @export var simulation_enabled := true
 
 static var PARAMS: Array = [
-	["muscle_tension","Напряжение конечностей",0.0,1.0,.05,"×","Манекен"],
-	["muscle_stiffness","Жёсткость суставов",100.0,5000.0,100.0,"","Манекен"],
-	["muscle_damping","Затухание раскачивания",0.0,20.0,.5,"/с","Манекен"]] + CoreExplosionSettings.BLAST_PARAMS + [
+	["hit_push","Импульс попадания",0.0,28.0,.5,"Н·с","Манекен"],
+	["player_tension","Игровой персонаж · напряжение",0.0,1.0,.05,"×","Манекен"],
+	["player_stiffness","Игровой персонаж · жёсткость суставов",100.0,5000.0,100.0,"","Манекен"],
+	["player_damping","Игровой персонаж · затухание",0.0,20.0,.5,"/с","Манекен"],
+	["muscle_tension","Манекен и зомби · напряжение",0.0,1.0,.05,"×","Манекен"],
+	["muscle_stiffness","Манекен и зомби · жёсткость",100.0,5000.0,100.0,"","Манекен"],
+	["muscle_damping","Манекен и зомби · затухание",0.0,20.0,.5,"/с","Манекен"]] + CoreExplosionSettings.BLAST_PARAMS + [
 	["hanging_scale","Размер · после восстановления",.5,2.0,.05,"×","Подвесные грузы"],
 	["hanging_rope_length","Длина троса · после восстановления",80.0,340.0,5.0,"px","Подвесные грузы"],
 	["hanging_rope_health","Прочность троса",1.0,200.0,1.0,"HP","Подвесные грузы"],
@@ -37,6 +44,9 @@ static var PARAMS: Array = [
 ]
 
 @export var muscle_tension := 1.0
+@export var player_tension := 1.0
+@export var player_stiffness := 1000.0
+@export var player_damping := 5.0
 @export var muscle_stiffness := 1000.0
 @export var muscle_damping := 5.0
 @export var hanging_enabled := true

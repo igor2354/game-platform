@@ -55,6 +55,10 @@ func start_campaign(weapon: String) -> void:
   var save := CHECKPOINTS.read(checkpoint_path)
   if save.get("map")==geometry.map_id: restore_checkpoint(save.state)
  elif geometry.map_id in ["village","hub"]:
+  if geometry.map_id=="hub":
+   var previous := CHECKPOINTS.read(checkpoint_path)
+   if previous.get("map")=="village" and previous.state.get("story") is Dictionary and previous.state.story.get("progress")==8:
+    _restore_equipment(previous.state)
   save_checkpoint("Башня лесника" if geometry.map_id=="village" else "Вход в Хаб")
 
 func _can_save_checkpoint() -> bool:
@@ -64,11 +68,12 @@ func _can_save_checkpoint() -> bool:
 func save_checkpoint(title: String) -> bool:
  var feet: Vector3 = player.global_position
  var gun = combat.gun
- var state := {"title":title,"feet":[feet.x,feet.y,feet.z],"health":player.health,"grenades":player.grenades.count,
-  "primary":combat.loadout.primary,"weapon":gun.weapon_id,"reserve":gun.reserve,"magazine":gun.magazine,"slots":combat.loadout.states,"crouched":player.crouching}
+ var state := {"title":title,"feet":[feet.x,feet.y,feet.z],"health":player.health,"med_delay":pack.med_delay_left,"med_cooldown":pack.med_cooldown_left,"healing":0.0 if player.field_action=="heal" else player.heal_preview,"grenades":player.grenades.count,
+  "secondary":combat.loadout.secondary,"empty_slot":combat.loadout.empty_slot,"primary":combat.loadout.primary,"weapon":gun.weapon_id,"reserve":gun.reserve,"magazine":gun.magazine,"slots":combat.loadout.states,"crouched":player.crouching}
  var weapon_values := {}
  for key in CATALOG.WEAPONS[CATALOG.index_for(gun.weapon_id)].values:
   weapon_values[key] = gun.tuning.get(key)
+ state["pack"] = pack.snapshot()
  state["weapon_values"] = weapon_values
  var defeated := []
  for id in encounters:
@@ -84,30 +89,42 @@ func save_checkpoint(title: String) -> bool:
  if is_instance_valid(story): state["story"] = story.snapshot()
  return CHECKPOINTS.write(checkpoint_path,geometry.map_id,state)==OK
 
+func _restore_equipment(state: Dictionary) -> void:
+
+ var primary: String = state.get("primary","m1911") if state.get("primary") is String else "m1911"
+ if state.get("pack",{}).has("layout"): primary = state.get("weapon","m1911")
+ if primary not in ["m1911","stg44","mp40","svt"]: primary = "m1911"
+ combat.configure_loadout(primary)
+ var secondary = state.get("secondary","m1911")
+ if CATALOG.FEEDS.has(secondary): combat.loadout.secondary = secondary
+ combat.loadout.empty_slot = 2 if state.get("empty_slot")==2 else 1
+ if state.get("weapon")==secondary and primary!=secondary: combat.loadout._switch_to(secondary)
+ var gun = combat.gun
+ # Checkpoints own ammunition and feed state. Tuning belongs to the developer profile.
+ gun.reserve = clampi(_checkpoint_number(state,"reserve",gun.reserve),0,10000)
+ gun.magazine = clampi(_checkpoint_number(state,"magazine",gun.magazine),0,gun.tuning.magazine_capacity)
+ for id in ["stg44","mp40","svt","m1911"]:
+  var slots: Variant = state.get("slots")
+  if not slots is Dictionary or not slots.get(id) is Dictionary: continue
+  var slot: Dictionary = slots[id]
+  var values:Dictionary = gun.tuning.models[id].duplicate()
+  var capacity: int = values.get("magazine_capacity",CATALOG.WEAPONS[CATALOG.index_for(id)].values.magazine_capacity)
+  combat.loadout.states[id] = {"mag":clampi(_checkpoint_number(slot,"mag",0),0,capacity),"reserve":clampi(_checkpoint_number(slot,"reserve",0),0,10000),"cooldown":0.0,"values":values}
+ if state.get("pack") is Dictionary: pack.restore(state.pack)
+
 func restore_checkpoint(state: Dictionary) -> void:
  var feet: Array = state.feet
  var position_3d := Vector3(feet[0],feet[1],0)
  var map_point := Vector2(position_3d.x*geometry.U,760-position_3d.y*geometry.U)
  if not geometry.bounds.grow(5).has_point(map_point): return
- var primary: String = state.get("primary","m1911") if state.get("primary") is String else "m1911"
- if primary not in ["m1911","stg44","mp40","svt"]: primary = "m1911"
- combat.configure_loadout(primary)
- if state.get("weapon")=="m1911" and primary!="m1911": combat.loadout.switch_slot(2)
- var gun = combat.gun
- gun.tuning.apply_values(_weapon_values(gun.weapon_id,state.get("weapon_values")))
- gun.reserve = clampi(_checkpoint_number(state,"reserve",gun.reserve),0,10000)
- gun.magazine = clampi(_checkpoint_number(state,"magazine",gun.magazine),0,gun.tuning.magazine_capacity)
- for id in [primary,"m1911"]:
-  var slots: Variant = state.get("slots")
-  if not slots is Dictionary or not slots.get(id) is Dictionary: continue
-  var slot: Dictionary = slots[id]
-  var values := _weapon_values(id,slot.get("values"))
-  var capacity: int = values.get("magazine_capacity",CATALOG.WEAPONS[CATALOG.index_for(id)].values.magazine_capacity)
-  combat.loadout.states[id] = {"mag":clampi(_checkpoint_number(slot,"mag",0),0,capacity),"reserve":clampi(_checkpoint_number(slot,"reserve",0),0,10000),"cooldown":0.0,"values":values}
  player.global_position = position_3d+Vector3.UP*.015
+ _restore_equipment(state)
  player.restore_crouch(state.get("crouched",false)==true)
  player.velocity = Vector3.ZERO
  player.set_current_health(clampf(_checkpoint_number(state,"health",player.maximum_health()),1,player.maximum_health()))
+ pack.med_delay_left = clampf(_checkpoint_number(state,"med_delay",0),0,10)
+ pack.med_cooldown_left = clampf(_checkpoint_number(state,"med_cooldown",0),0,60)
+ player.heal_preview = clampf(_checkpoint_number(state,"healing",0),0,player.maximum_health()-player.health)
  player.grenades.count = clampi(_checkpoint_number(state,"grenades",0),0,100)
  if is_instance_valid(story) and state.get("story") is Dictionary: story.restore(state.story)
  if state.get("defeated") is Array:

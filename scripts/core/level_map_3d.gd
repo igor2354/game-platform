@@ -94,6 +94,7 @@ func discover(chunk: int) -> void:
 	visited[chunk] = true
 
 func marker_visible(mark: Dictionary) -> bool:
+	if not teleport_mode and mark.get("category","") in ["loot","med","weapon","story"]: return false
 	if mark.get("category","") not in ["loot","med","weapon","story"]: return true
 	var story = stage.get("story") if "story" in stage else null
 	return not is_instance_valid(story) or not ("collected" in story) or not story.collected.has(mark.id)

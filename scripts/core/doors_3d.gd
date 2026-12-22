@@ -52,7 +52,8 @@ func _process(_delta: float) -> void:
 	hint.visible = not door.is_empty()
 	if hint.visible:
 		var reason := _reason(door)
-		hint.text = "[ E ]  %s" % door.label if reason.is_empty() else "%s · %s" % [door.label,reason]
+		hint.text = "%s · %s" % [door.label,reason]
+		hint.visible = not reason.is_empty()
 
 func _reason(door: Dictionary) -> String:
 	return str(door.locked_reason.call()) if door.locked_reason.is_valid() else ""

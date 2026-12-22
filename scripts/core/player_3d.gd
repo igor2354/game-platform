@@ -6,6 +6,12 @@ var geometry: Node3D
 var grenades: Node3D
 var facing := 1.0
 var health := 100.0
+var heal_preview := 0.0
+var medic_experience := 0
+
+func medic_skill() -> float:
+	return 1.0-exp(-medic_experience*tuning.medic_rate) if tuning.field_medic else 0.0
+
 var invulnerable := false
 var weapon_movement_multiplier := 1.0
 var weapon_busy := false
@@ -39,10 +45,14 @@ var dash_direction := 1.0
 var dash_pose_facing := 1.0
 var slide_left := 0.0
 var slide_lock := 0.0
+var skidding := false
 var slide_speed := 0.0
 var ladder_lock := 0.0
 var ladder := Rect2()
 var climbing := false
+var field_action := ""
+var search_x := 0.0
+var field_phase := 0.0
 var crouching := false
 var crouch_requested := false
 var crouch_held := false
@@ -98,6 +108,7 @@ func clear_at(feet: Vector3, h := 1.75, mask := 1) -> bool:
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
 func relocate(feet: Vector3, short: bool) -> void:
+	medium.clear()
 	run_jump_motion = 0
 	model.clear_landing(landing_sequence)
 	model.mantle_clip.reset()
@@ -184,6 +195,8 @@ func set_current_health(value: float) -> void:
 		collision_mask = 0
 
 func reset() -> void:
+	heal_preview = 0
+	medium.clear()
 	run_jump_motion = 0
 	model.clear_landing(landing_sequence)
 	model.mantle_clip.reset()
@@ -213,6 +226,7 @@ func reset() -> void:
 func ray(a: Vector3,b: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,1,[get_rid()]))
 
+var medium := preload("res://scripts/core/movement_medium_3d.gd").new()
 var stairs_3d=preload("res://scripts/core/stair_motion_3d.gd").new()
 var motion_time_factor := 1.0
 
@@ -238,7 +252,7 @@ func _physics_process(dt: float) -> void:
 	if model.death_ragdoll.active:
 		stairs_3d.clear(self)
 		return
-	if get_parent().has_method("campaign_controls_locked") and get_parent().campaign_controls_locked():
+	if field_action=="" and get_parent().has_method("campaign_controls_locked") and get_parent().campaign_controls_locked():
 		velocity.x = 0.0
 		velocity.y = maxf(-30,velocity.y-18*dt)
 		advance_motion()
@@ -260,8 +274,35 @@ func _physics_process(dt: float) -> void:
 		visual_phase = combat_actions.finisher_phase()
 		return
 	contacts.refresh()
+	if field_action=="approach" and is_on_floor():
+		var offset := search_x-global_position.x
+		facing = signf(offset)
+		sprinting = false
+		velocity = Vector3(clampf(offset/dt,-1.3,1.3),-.5,0)
+		ground_speed = velocity.x
+		mode = "walk"
+		visual_mode = mode
+		advance_motion()
+		phase = fposmod(phase+absf(position.x-physics_previous.x)/1.33,1.0)
+		visual_phase = phase
+		return
+	if field_action!="" and is_on_floor():
+		var speed := Input.get_axis("core_left","core_right")*medic_skill()*tuning.medic_speed if field_action=="heal" else 0.0
+		posture(is_zero_approx(speed))
+		ground_speed = move_toward(ground_speed,speed,dt*7) if speed!=0 else 0.0
+		if speed!=0: facing = signf(speed)
+		velocity = Vector3(ground_speed,-.5,0)
+		ground_acceleration = 0
+		advance_motion()
+		mode = "crouch" if speed==0 else "crouch_walk" if crouching else "walk"
+		phase = fposmod(phase+absf(position.x-physics_previous.x)/1.33,1.0)
+		visual_phase = phase
+		visual_mode = mode
+		sprinting = false
+		return
 	var axis := Input.get_axis("core_left","core_right")
 	var vertical := Input.get_axis("core_down","core_up")
+	if medium.tick(self,axis,dt): return
 	var props = get_parent().get("props_3d")
 	if is_instance_valid(props) and props.kick_left>0.0:
 		var kick_phase_before: float = 1.0-props.kick_left/props.KICK_SECONDS
@@ -270,7 +311,15 @@ func _physics_process(dt: float) -> void:
 			velocity = Vector3.DOWN*.5
 			var kick_phase_after: float = 1.0-props.kick_left/props.KICK_SECONDS
 			var step_distance: float = props.KICK_CLIP.recovery_step(kick_phase_after)-props.KICK_CLIP.recovery_step(kick_phase_before)
+			var prior:float = props.retreat
+			step_distance += props.charge_motion(dt)
 			var step_motion: Vector3 = Vector3.RIGHT*props.kick_facing*step_distance
+			if step_distance<0:
+				var at := global_position+step_motion+Vector3.UP*.1
+				var floor_check := PhysicsRayQueryParameters3D.create(at,at-Vector3.UP*.28,1|8,[get_rid()])
+				if test_move(global_transform,step_motion) or get_world_3d().direct_space_state.intersect_ray(floor_check).is_empty():
+					props.retreat = prior
+					step_motion = Vector3.ZERO
 			if dt>0.0 and not test_move(global_transform,step_motion):
 				velocity.x = step_motion.x/dt
 			ground_speed = 0.0
@@ -367,6 +416,7 @@ func _physics_process(dt: float) -> void:
 	if climbing: phase = fposmod((position.y*U-760+ladder.position.y+6)/preload("res://scripts/core/player_3d_model.gd").CLIMB_CYCLE,1)
 	visual_mode = mode if parkour.active else next_visual
 	visual_phase = phase
+	if skidding and mode in ["run","walk","sprint"]: visual_mode = "skid"
 	if mode == "crouch" and absf(velocity.x)>.05: visual_mode = "crouch_walk"
 	if mode == "jump":
 		visual_phase = 1.0 if is_on_floor() else clampf(.5-.5*velocity.y/maxf(.01,value("jump_speed")),0.0,1.0)
@@ -391,6 +441,7 @@ func _process(dt: float) -> void:
 	match visual_mode:
 		"dash", "dash_back": visual_face = dash_pose_facing
 		"slide": visual_face = dash_direction
+		"swim": visual_face = facing
 		"kick": visual_face = get_parent().props_3d.kick_facing
 		"stairs", "stairs_idle": visual_face = stairs_3d.visual_face
 		"ledge_jump", "ledge_hang", "mantle", "vault":
@@ -414,8 +465,9 @@ func tangent() -> Vector3:
 	return Vector3(normal.y,-normal.x,0).normalized() if is_on_floor() else Vector3.RIGHT
 
 func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: bool) -> void:
+	skidding = false
 	var walk_requested := tuning.walk_enabled and Input.is_action_pressed("core_walk")
-	var sprint_requested := tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and axis != 0 and not walk_requested and not exhausted and not weapon_busy
+	var sprint_requested := medium.drag < .3 and tuning.sprint_enabled and Input.is_action_pressed("core_sprint") and axis != 0 and not walk_requested and not exhausted and not weapon_busy
 	walking = walk_requested and not crouching
 	sprinting = sprint_requested and not crouching
 	if not tuning.crouch_enabled: crouch_requested = false
@@ -424,6 +476,7 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 	var slide_pressed := slide_down and not slide_held if assigned_slide else tuning.crouch_enabled and crouch_pressed
 	slide_held = slide_down
 	var can_slide: bool = slide_pressed and sprinting and grounded and tuning.slide_enabled and slide_lock<=0 and dash_left<=0 and not (grenades and grenades.busy())
+	if can_slide and medium.drag>.2: can_slide = false
 	if can_slide:
 		var slope := tuning.slope_multiplier(rad_to_deg(get_floor_angle()),tangent().y*axis>0)
 		var reachable := value("sprint_speed") * slope * weapon_movement_multiplier
@@ -446,7 +499,7 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 		posture((crouch_requested or slide_left>0) and dash_left<=0)
 	walking = walk_requested and not crouching
 	sprinting = sprint_requested and not crouching
-	if not (grenades and grenades.busy()) and Input.is_action_pressed("core_dash") and not dash_held and tuning.dash_enabled and dash_lock<=0 and (grounded or (tuning.air_dash_enabled and not air_dash_used)):
+	if medium.drag<.3 and not (grenades and grenades.busy()) and Input.is_action_pressed("core_dash") and not dash_held and tuning.dash_enabled and dash_lock<=0 and (grounded or (tuning.air_dash_enabled and not air_dash_used)):
 		posture(false)
 		contacts.dash_begin()
 		if is_instance_valid(get_parent().get("bullet_time_actions")): get_parent().bullet_time_actions.dash_started()
@@ -466,10 +519,14 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 		dash_left = maxf(0,dash_left-dt)
 		mode = "dash"
 	elif slide_left>0 and buffer<=0 and grounded:
-		var next := maxf(0,slide_speed-value("slide_braking")*dt)
-		velocity = tangent()*dash_direction*(slide_speed+next)*.5
+		var slope := tangent()
+		var grade := slope.y*dash_direction*tuning.slide_grade_3d
+		var resistance := medium.grip*tuning.slide_drag_3d+medium.drag*2.0
+		var deceleration := value("slide_braking")*resistance+grade*value("gravity")
+		var next := clampf(slide_speed-deceleration*dt,0,maxf(slide_speed,value("sprint_speed")*2.0))
+		velocity = slope*dash_direction*(slide_speed+next)*.5
 		slide_speed = next
-		slide_left = maxf(0,slide_left-dt)
+		slide_left = maxf(0,slide_left-dt*clampf(medium.grip+grade+medium.drag,.35,2.0)) if next>.05 else 0.0
 		ground_speed = dash_direction*next
 		mode = "slide"
 	else:
@@ -483,14 +540,21 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 		if not tuning.run_enabled and not walking and not sprinting and not crouching: axis = 0
 		if grounded:
 			var along := tangent()
-			speed *= tuning.slope_multiplier(rad_to_deg(get_floor_angle()),along.y*axis>0)
+			speed *= (1.0-medium.drag) * tuning.slope_multiplier(rad_to_deg(get_floor_angle()),along.y*axis>0)
 			var rate := value("slow_walk_acceleration") if walking else value("acceleration")
-			if axis == 0:
+			var braking_on_film := medium.grip<.99 and medium.drag<.05 and ground_speed*axis<=0 and absf(ground_speed)>.08
+			if braking_on_film:
+				var excess := maxf(0,absf(ground_speed)-2.0)
+				var brake := value("braking")*medium.grip/(1.0+tuning.glide_3d*excess*(1.0-medium.grip))
+				ground_speed = move_toward(ground_speed,0,brake*dt)
+				ground_acceleration = 0
+				skidding = not crouching and ground_speed!=0
+			elif axis == 0:
 				rate = value("slow_walk_braking") if walking else value("braking")
-				ground_speed = move_toward(ground_speed,0,rate*dt)
+				ground_speed = move_toward(ground_speed,0,rate*medium.grip*dt)
 				ground_acceleration = 0
 			else:
-				var step := tuning.acceleration_step(ground_speed*U,axis*speed*U,ground_acceleration*U,rate*U,dt)/U
+				var step := tuning.acceleration_step(ground_speed*U,axis*speed*U,ground_acceleration*U,rate*U*medium.grip,dt)/U
 				ground_speed = step.x
 				ground_acceleration = step.y
 			velocity = along*ground_speed
@@ -504,7 +568,7 @@ func locomotion(axis: float,held: bool,grounded: bool,dt: float,crouch_pressed: 
 			var running := not sprinting and not walking and not crouching and velocity.x*axis>=value("run_speed")*.55
 			run_jump_motion = 1 if running else 0
 			posture(false)
-			velocity.y = value("jump_speed")
+			velocity.y = value("jump_speed")*(1.0-medium.drag*.8)
 			var factor := tuning.sprint_jump_multiplier if sprinting else tuning.slow_walk_jump_multiplier if walking else tuning.walk_jump_multiplier
 			velocity.x *= factor
 			air_speed *= factor

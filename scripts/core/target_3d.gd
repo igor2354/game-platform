@@ -78,9 +78,17 @@ func refresh() -> void:
 func take_projectile_hit(damage: float,_point: Vector3,_direction: Vector3) -> void:
  if health<=0: return
  death_point = _point
- death_impulse = _direction.normalized()*1.5
+ death_impulse = projectile_push(damage,_direction)
  health = maxf(0,health-damage) if not invulnerable else health
  refresh()
+
+func projectile_push(damage: float,direction: Vector3) -> Vector3:
+ if damage<=0 or not direction.is_finite(): return Vector3.ZERO
+ var stage = $ZombieVisual.ragdoll.stage
+ var profile: CoreRagdollSettings = stage.get("ragdoll_settings") if is_instance_valid(stage) else null
+ if profile!=null and not profile.hit_push_enabled: return Vector3.ZERO
+ var strength := profile.hit_push if profile!=null else 12.0
+ return direction.normalized()*strength*clampf(damage/35.0,.45,1.35)
 func reset() -> void:
  if has_node("BlastRecovery"): get_node("BlastRecovery").queue_free()
  if has_node("ZombieVisual"): get_node("ZombieVisual").ragdoll.stop()
@@ -137,6 +145,10 @@ func can_get_up() -> bool:
  params.transform.origin = global_position+Vector3.UP*.915
  params.collision_mask = 1|2|8
  params.exclude = [get_rid()]
+ if is_zombie:
+  var actions = get_parent().stage.bullet_time_actions
+  if actions.grabbing and actions.attacker==self:
+   params.exclude = [get_rid(),get_parent().stage.player.get_rid()]
  return get_world_3d().direct_space_state.intersect_shape(params,1).is_empty()
 func apply_dash_stun() -> bool:
  if health<=0: return false

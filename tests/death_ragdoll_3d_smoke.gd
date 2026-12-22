@@ -11,6 +11,7 @@ func run() -> void:
  scene.player.take_damage(1000)
  var player_rig = scene.player.model.death_ragdoll
  var enemy = scene.combat.enemies[0]
+ enemy.tuning.second_wind_enabled = false
  enemy.take_projectile_hit(1000,enemy.position,Vector3.RIGHT)
  var dummy = scene.combat.targets[0]
  dummy.take_projectile_hit(1000,dummy.position,Vector3.RIGHT)

@@ -4,8 +4,10 @@ const PROP := preload("res://scripts/core/world_prop_3d.gd")
 const THREATS := {"E01":[0],"E02":[0,2.5],"E03":[0,2.8],"E04":[0],"E05":[0,5.0],"E06":[0,1.8],"E07":[0,2.5],"E08":[0],"E09":[0],"E10":[0,2.75],"E11":[0,2.3]}
 const DEFENSE_RANGE := 35.0
 const WAVE_SIDES := [[-1,-1,-1],[1,1,1,1],[-1,1,-1,1]]
-const TASKS := ["Найдите конвой · наблюдение с башни по желанию","Найдите STG-44 или идите к конвою","Подготовьтесь к обороне и запустите её у конвоя","Удерживайте позицию у конвоя","Заберите рацию и исправную деталь из машины конвоя","Почините двигатель","Положите рацию в грузовик","Садитесь в грузовик","Эвакуация завершена"]
-const PICKUP_COLORS := {"med":Color("82f8ae"),"loot":Color("84d7ff"),"weapon":Color("ffd47c"),"story":Color("ffacff")}
+const TASKS := ["Найдите конвой · наблюдение с башни по желанию","Найдите STG-44 или идите к конвою","Найдите рацию у заднего борта машины связи","Удерживайте позицию у конвоя","Заберите исправную деталь из машины конвоя","Почините двигатель","Положите рацию в грузовик","Садитесь в грузовик","Эвакуация завершена"]
+const Loot = preload("res://scripts/campaign/field_loot_3d.gd")
+var loot: Loot
+var signal_voice := AudioStreamPlayer3D.new()
 
 var stage
 var progress := 0
@@ -21,7 +23,12 @@ var wave_enemies: Array[Node3D] = []
 var holders := {}
 var threats := {}
 var collected := {}
-var medkits := 0
+var medkits: int:
+	get: return stage.pack.medicine.size()
+	set(value):
+		stage.pack.medicine.resize(maxi(0,value))
+		for i in value:
+			if stage.pack.medicine[i]==null: stage.pack.medicine[i] = 1
 var heal_shortcut := ""
 var binocular := ColorRect.new()
 var status: Label
@@ -35,6 +42,7 @@ var radio: MeshInstance3D
 
 func _ready() -> void:
 	stage = get_parent()
+	loot = stage.body_loot
 	preload("res://scripts/ui/control_bindings.gd").access(get_tree()).changed.connect(_refresh_heal_shortcut)
 	_refresh_heal_shortcut()
 	stage.combat.configure_loadout("m1911")
@@ -56,7 +64,27 @@ func _ready() -> void:
 						var id: String = "%s_%d" % [mark.id,i]
 						threats[id] = _spawn(mark,THREATS[mark.id][i])
 			_: _marker(mark)
+	for key in threats: loot.bodies[key] = threats[key]
+	for entry in [["scrap","M01",1.3],["watch","A03",-.9],["kit","M04",-1.1]]:
+		var mark: Dictionary = stage.geometry.markers[entry[1]].duplicate()
+		mark.id = entry[0]
+		mark.kind = "goods"
+		mark.label = loot.GOODS[mark.id][0]
+		mark.position.x += entry[2]*stage.geometry.U
+		stage.geometry.markers[mark.id] = mark
+		_marker(mark)
+	for pair in [["A02","m1911"],["A04","mp40"],["A07","svt"]]:
+		if not holders.has(pair[0]): continue
+		var point:Vector3 = holders[pair[0]].position
+		stage.pack.archive({"id":pair[1],"mag":randi_range(0,stage.pack.defaults(pair[1]).magazine_capacity),"known":false,"condition":randf_range(24,78),"at":[point.x+.45,point.y,point.z]})
+	stage.pack.previous_cell = -999999
 	_add_interface()
+	add_child(signal_voice)
+	signal_voice.position = holders.O02.position+Vector3(2,.4,-.8)
+	signal_voice.stream = loot.alarm()
+	signal_voice.unit_size = 24
+	signal_voice.max_distance = 85
+	signal_voice.bus = stage.get_node("SofiaAudio").bus_name
 	radio = MeshInstance3D.new()
 	var radio_mesh := BoxMesh.new()
 	radio_mesh.size = Vector3(.22,.13,.14)
@@ -79,7 +107,8 @@ func _add_interface() -> void:
 	binocular.hide()
 	layer.add_child(binocular)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(24,132)
+	panel.name = "Objective"
+	stage.game_hud.attach("objective","Задача",panel)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("101619d9")
 	style.border_color = Color("cda35d")
@@ -87,12 +116,22 @@ func _add_interface() -> void:
 	style.set_content_margin_all(10)
 	panel.add_theme_stylebox_override("panel",style)
 	layer.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -387
+	panel.offset_right = -24
+	panel.offset_top = 92
+	panel.offset_bottom = 92
 	var lines := VBoxContainer.new()
 	panel.add_child(lines)
 	district = Label.new()
 	district.add_theme_color_override("font_color",Color("edc688"))
 	status = Label.new()
+	status.custom_minimum_size.x = 340
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint = Label.new()
+	hint.custom_minimum_size.x = 340
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color",Color("ffdf98"))
 	for line in [district,status,hint]: lines.add_child(line)
 	var ending_layer := CanvasLayer.new()
@@ -122,57 +161,77 @@ func _add_interface() -> void:
 
 func _marker(mark: Dictionary) -> void:
 	var kind: String = "weapon" if mark.id=="W01" else mark.kind
-	var label: String = "Деталь двигателя" if mark.id=="Q02" else {"loot":"Патроны","med":"Аптечка","weapon":"STG-44"}.get(kind,mark.label)
 	var holder := Node3D.new()
 	holder.position = stage.geometry.point(mark.position)
 	add_child(holder)
-	var visual := Label3D.new()
-	visual.text = label
-	visual.font_size = 32
-	visual.outline_size = 10
-	visual.pixel_size = .009
-	visual.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	visual.modulate = PICKUP_COLORS.get(kind,Color("f0cd90"))
-	visual.position = Vector3(0,.36,.45)
-	holder.add_child(visual)
 	holders[mark.id] = holder
-	if PICKUP_COLORS.has(kind):
-		var origin := Vector3(0,.04,.45)
-		var dimensions := {"med":Vector3(.30,.18,.19),"loot":Vector3(.25,.13,.16),"weapon":Vector3(.44,.085,.09),"story":Vector3(.23,.16,.15)}
-		_pickup_part(holder,origin,dimensions[kind],visual.modulate.darkened(.35))
-		match kind:
-			"med":
-				_pickup_part(holder,origin+Vector3(0,0,.10),Vector3(.12,.032,.02),Color.WHITE)
-				_pickup_part(holder,origin+Vector3(0,0,.10),Vector3(.032,.12,.02),Color.WHITE)
-			"loot":
-				for x in [-.07,0.0,.07]:
-					_pickup_part(holder,origin+Vector3(x,.065,0),Vector3(.036,.09,.05),visual.modulate)
-			"weapon":
-				_pickup_part(holder,origin+Vector3(.29,.015,0),Vector3(.25,.032,.05),visual.modulate)
-				_pickup_part(holder,origin+Vector3(.03,-.071,0),Vector3(.055,.105,.05),visual.modulate)
-			"story":
-				var part := Vector3(-.08,.13,0) if mark.id=="Q01" else Vector3(.09,.045,.04)
-				var size := Vector3(.025,.18,.027) if mark.id=="Q01" else Vector3(.12,.12,.145)
-				_pickup_part(holder,origin+part,size,visual.modulate)
+	loot.build(self,mark,kind,holder)
+	if kind=="goods": return
 	stage.geometry.map_landmarks.append({"id":mark.id,"position":mark.position,"label":mark.label,"category":kind})
 
-func _pickup_part(holder: Node3D,at: Vector3,size: Vector3,color: Color) -> void:
-	var body := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	body.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	body.material_override = material
-	body.position = at
-	holder.add_child(body)
+func carries(id:String) -> bool:
+	if stage.pack.absent.has(id): return false
+	return collected.has("Q01") and progress<7 if id=="radio" else collected.has("Q02") and progress<6
 
-func _spawn(mark: Dictionary,offset: float) -> Node3D:
+var aid_wait := 1.0
+var aid_id := 0
+var had_ammo := false
+
+func check_reserve(dt:float) -> void:
+	if stage.paused or stage.player.health<=0 or not stage.combat.zombie_settings.ammo_rescue: return
+	aid_wait -= dt
+	if aid_wait>0: return
+	aid_wait = .6
+	var bag = stage.pack
+	var owned := [bag.slot_id(1),bag.slot_id(2)]
+	owned.append_array(bag.items.keys())
+	var ids := []
+	for key in owned:
+		if not bag.gun_key(key): continue
+		var id:String = bag.model(key)
+		if bag.rounds(key,"mag")>0 or bag.rounds(id,"reserve")>0:
+			had_ammo = true
+			return
+		ids.append(id)
+	for box in bag.sealed:
+		if box.get_slice(":",1) in ids: return
+	if ids.is_empty() or not had_ammo: return
+	if aid_id>0 and not loot.searched.has("aid"+str(aid_id)): return
+	var side:int = stage.player.facing
+	var point:Vector3 = stage.combat.wave_entry(stage.player.position,side,36)
+	if not point.is_finite(): return
+	var enemy = _spawn({"facing":-side},0,point)
+	enemy.health = 0
+	enemy.refresh()
+	aid_id += 1
+	while loot.searched.has("aid"+str(aid_id)): aid_id += 1
+	var key := "aid"+str(aid_id)
+	loot.bodies[key] = enemy
+	for id in ["m1911","mp40","stg44","svt"]:
+		if id in ids:
+			loot.pockets[key] = "ammo:"+id+":loose"
+			break
+	had_ammo = false
+
+func _physics_process(_dt: float) -> void:
+	check_reserve(_dt)
+	if not has_meta("grounded"):
+		for holder in holders.values(): loot.ground(holder)
+		set_meta("grounded",true)
+
+func _signal() -> void:
+	signal_voice.play()
+	for enemy in stage.combat.enemies:
+		if is_instance_valid(enemy): enemy.hear(signal_voice.global_position,4.0)
+
+func _spawn(mark: Dictionary,offset: float,entry := Vector3.INF) -> Node3D:
 	var enemy := preload("res://scripts/core/zombie_3d.gd").new()
 	enemy.tuning = stage.combat.zombie_settings
 	enemy.target = stage.player
-	enemy.position = stage.geometry.point(mark.position)+Vector3(offset,0,0)
+	enemy.position = entry if entry.is_finite() else stage.geometry.point(mark.position)+Vector3(offset,0,0)
+	var h:float = (enemy.position.x*stage.geometry.U-stage.geometry.ORIGIN.x)/stage.geometry.H
+	if entry.is_finite() or (h>=38 and h<100) or (h>=160 and h<200) or (h>=289 and h<309): enemy.zone = "army"
+	elif (h>=132 and h<160) or (h>=200 and h<289): enemy.zone = "rural"
 	enemy.facing = mark.facing
 	stage.combat.add_child(enemy)
 	enemy.label.visible = stage.camera_settings.hud_telemetry_enabled
@@ -184,8 +243,8 @@ func _eligible(mark: Dictionary) -> bool:
 	match mark.id:
 		"O01","W01","Q01","Q02": return progress<8
 		"O02": return progress<8
-		"O03": return progress<8 and (collected.has("Q02") if progress<6 else collected.has("Q01"))
-	return mark.kind in ["loot","med"]
+		"O03": return progress<8 and not (progress==7 and (defense_active or not collected.has("O02"))) and (carries("part") if progress<6 else carries("radio") or progress==7)
+	return mark.kind in ["loot","med","goods"]
 
 func _nearest() -> String:
 	var best := ""
@@ -193,13 +252,14 @@ func _nearest() -> String:
 	var player: CharacterBody3D = stage.player
 	for id in holders:
 		var mark: Dictionary = stage.geometry.markers[id]
-		if not _eligible(mark): continue
-		var offset: Vector3 = stage.geometry.point(mark.position)-player.global_position
+		if not _eligible(mark) or (id=="Q01" and not collected.has("O02")): continue
+		var offset: Vector3 = holders[id].global_position-player.global_position
 		var score := absf(offset.x)+absf(offset.y-.65)*.6
+		if (id=="W01" or mark.kind in ["med","goods","loot"]) and id not in ["Q01","Q02"] and (absf(offset.x)>1.05 or score>=1.6): continue
 		if absf(offset.x)>1.5 or absf(offset.y-.65)>2.0 or score>=distance: continue
 		best = id
 		distance = score
-	return best
+	return best if best!="" else loot.nearby(player)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_pressed() or event.is_echo() or not _can_act(): return
@@ -207,17 +267,40 @@ func _unhandled_input(event: InputEvent) -> void:
 		var id := _nearest()
 		if id=="": return
 		get_viewport().set_input_as_handled()
-		_activate(id)
+		if id in surroundings(): stage.pack.search(id)
+		else: _activate(id)
 	elif event.is_action_pressed("core_heal") and medkits>0 and stage.player.health<stage.player.maximum_health():
-		medkits -= 1
-		stage.player.set_current_health(stage.player.health+35)
-		_refresh()
+		stage.pack.begin_action("heal")
 		get_viewport().set_input_as_handled()
 
+func surroundings() -> Array:
+	var result := []
+	for id in holders:
+		var mark: Dictionary = stage.geometry.markers[id]
+		if id in ["Q01","Q02"]: continue
+		if id!="W01" and mark.kind not in ["loot","med","goods"]: continue
+		var offset: Vector3 = holders[id].global_position-stage.player.global_position
+		if _eligible(mark) and absf(offset.x)<=1.05 and absf(offset.y-.65)<=2 and absf(offset.x)+absf(offset.y-.65)*.6<1.6:
+			result.append(id)
+	var body: String = loot.nearby(stage.player)
+	if body!="": result.append(body)
+	return result
+
+func take_loot(id: String) -> bool:
+	if not id in surroundings(): return false
+	if id=="W01": return stage.pack.take_weapon(id,true)
+	_activate(id)
+	return loot.searched.has(id.trim_prefix("body:")) if id.begins_with("body:") else collected.has(id)
+
 func _can_act() -> bool:
-	return not stage.paused and not stage.developer.developer_mode.enabled and not stage.game_hud.editing and stage.player.health>0 and not stage.player.model.death_ragdoll.active and interaction_left<=0 and observed_at<=0
+	return stage.player.field_action=="" and not stage.paused and not stage.developer.developer_mode.enabled and not stage.game_hud.editing and stage.player.health>0 and not stage.player.model.death_ragdoll.active and interaction_left<=0 and observed_at<=0
 
 func _activate(id: String) -> void:
+	if id.begins_with("body:"):
+		loot.search(id.trim_prefix("body:"))
+		return
+	if id=="Q01" and not collected.has("O02"): id = "O02"
+	if not _eligible(stage.geometry.markers[id]): return
 	var gun = stage.combat.gun
 	match id:
 		"O01":
@@ -226,14 +309,12 @@ func _activate(id: String) -> void:
 			stage.bullet_time.request("cinematic","Наблюдение с башни")
 			return
 		"W01":
-			var pistol_state := {"mag":gun.magazine,"reserve":gun.reserve,"cooldown":gun.cooldown,"values":{}}
-			stage.combat.configure_loadout("stg44")
-			stage.combat.loadout.states["m1911"] = pistol_state
-			gun.reserve = 60
-			collected[id] = true
-			progress = maxi(progress,2)
+			take_loot(id)
+			return
 		"O02":
 			collected[id] = true
+			collected["Q01"] = true
+			_signal()
 			defense_active = true
 			progress = maxi(progress,3)
 			wave_delay = 5.0
@@ -247,14 +328,24 @@ func _activate(id: String) -> void:
 			active_id = id
 			interaction_left = 2.5 if progress==5 else 1.5
 		_:
-			if stage.geometry.markers[id].kind=="med": medkits += 1
-			else: gun.reserve = mini(gun.reserve+gun.tuning.magazine_capacity*2,600)
+			if loot.GOODS.has(id):
+				if not loot.grant(id): return
+			elif stage.geometry.markers[id].kind=="med": stage.pack.medicine.append(stage.pack.med_grade(id))
+			else:
+				var ammo:Dictionary = stage.pack.ammo_find(id)
+				if ammo.sealed:
+					if not stage.pack.keep_box(ammo.id,int(ammo.rounds)): return
+				else:
+					if stage.pack.room(ammo.id)<ammo.rounds: return
+					stage.pack.add_rounds(ammo.id,int(ammo.rounds))
 			collected[id] = true
 	_refresh()
-	if id=="O02" or (id in ["W01","Q01","Q02"] and not defense_active): stage.save_checkpoint(TASKS[progress])
+	if id=="O02" or (id in ["Q01","Q02"] and not defense_active): stage.save_checkpoint(TASKS[progress])
 
 func _process(dt: float) -> void:
+	signal_voice.stream_paused = stage.paused
 	if stage.paused or stage.player.health<=0: return
+	loot.left -= dt
 	var g = stage.geometry
 	var h: float = (stage.player.position.x*g.U-g.ORIGIN.x)/g.H
 	var index := 0
@@ -296,13 +387,16 @@ func _process(dt: float) -> void:
 				_refresh()
 				if not defense_active: stage.save_checkpoint(TASKS[progress])
 	if defense_active: _update_waves(dt)
-	var id := _nearest() if _can_act() else ""
-	hint.text = "[ %s ]  "%preload("res://scripts/ui/control_bindings.gd").caption("core_interact")+_action_label(id) if id!="" else ""
+	hint.text = ""
 	if active_id!="": hint.text = "%s · %.1f с" % [_action_label(active_id),interaction_left]
+	if not stage.pack.absent.is_empty(): status.text = "Заберите оставленное снаряжение · "+("рация" if stage.pack.absent.has("radio") else "деталь")
+	if loot.left>0: hint.text = loot.notice+"\n"+hint.text
 	hint.visible = not hint.text.is_empty()
 
 func _action_label(id: String) -> String:
-	if id=="O02": return "Начать оборону конвоя"
+	if id.begins_with("body:"): return "Обыскать тело"
+	if id=="W01" or (id not in ["Q01","Q02"] and stage.geometry.markers[id].kind in ["loot","med","goods"]): return "Обыскать местность"
+	if id=="O02": return "Взять рацию у машины связи"
 	if id=="O03": return ["Починить двигатель","Положить рацию в грузовик","Сесть и уехать"][clampi(progress-5,0,2)]
 	return stage.geometry.markers[id].label
 
@@ -326,12 +420,22 @@ func _update_waves(dt: float) -> void:
 		wave += 1
 		_refresh()
 	if wave_queue.is_empty() or wave_delay>0: return
-	var side: int = wave_queue.pop_front()
-	var mark: Dictionary = stage.geometry.markers["A: вход волн" if side<0 else "B: вход волн"]
-	var enemy := _spawn(mark,0.0)
+	var side: int = wave_queue.front()
+	var entry := Vector3.INF
+	var mark: Dictionary
+	for flank in [side,-side]:
+		mark = stage.geometry.markers["A: вход волн" if flank<0 else "B: вход волн"]
+		entry = stage.combat.wave_entry(stage.geometry.point(mark.position),flank,18.0 if flank<0 else 14.0)
+		if entry.is_finite(): break
+	if not entry.is_finite():
+		wave_delay = .25
+		return
+	wave_queue.pop_front()
+	var enemy := _spawn(mark,0.0,entry)
 	enemy.assigned_goal = stage.geometry.point(stage.geometry.markers.O02.position)
 	# The first advance stays active until the zombie can see or hear a player.
 	# Covers at both flanks break line of sight even when the wave is on the move.
+	loot.bodies["wave%d_%d"%[wave,wave_enemies.size()]] = enemy
 	wave_enemies.append(enemy)
 	wave_delay = 7.0 if wave_queue.is_empty() else 1.1
 
@@ -340,16 +444,16 @@ func _refresh() -> void:
 	holders["O03"].visible = progress<8
 	status.text = TASKS[progress]
 	if defense_active:
-		status.text = "Займите позицию у конвоя" if wave==0 else "%s · волна %d из 3"%[TASKS[3],wave]
+		status.text = "Сигнал машины привлёк заражённых!" if wave==0 else "%s · волна %d из 3"%[TASKS[3],wave]
 		if outside_defense: status.text = "Вернитесь к конвою для продолжения обороны"
 	elif section>6 and (not collected.has("Q01") or not collected.has("Q02")) and progress<7:
 		status.text = "Вернитесь к конвою за " + ("деталью двигателя" if not collected.has("Q02") else "рацией")
 	elif progress<5 and section==6:
 		status.text = "Заберите деталь из правого грузовика"
-		if not collected.has("Q01"): status.text += " и рацию с левого"
+		if not collected.has("Q01"): status.text += " и рацию у заднего борта"
 	elif progress==5 and not collected.has("Q01"):
-		status.text = "Рация на крыше левого грузовика · ремонт уже доступен"
-	elif progress==6 and not collected.has("Q01"): status.text = "Найдите рацию на крыше левого грузовика конвоя"
+		status.text = "Рация у машины связи · ремонт уже доступен"
+	elif progress==6 and not collected.has("Q01"): status.text = "Найдите рацию у машины связи конвоя"
 	elif progress==5 and section<12: status.text = "Дойдите до машины за окопами и почините двигатель"
 	elif progress<3 and section in [1,2]: status.text = "Пройдите траншеи · разрушьте преграду у бочки"
 	elif progress<2 and section in [3,4,5]: status.text = "Найдите конвой за деревней · STG-44 у въезда"
@@ -403,12 +507,12 @@ func _walk_to_cab(phase: float,start: Vector3,entry: Vector3) -> void:
 	stage.player.model.animate("walk",phase*2.5,signf(entry.x-start.x),1.0/60.0)
 
 func blocks_controls() -> bool:
-	return observed_at>0 or departing or evacuation.visible
+	return stage.player.field_action!="" or observed_at>0 or departing or evacuation.visible
 
 func inventory_hud() -> String:
 	var goods := PackedStringArray(["Аптечки %d · %s" % [medkits,heal_shortcut]])
-	if collected.has("Q01"): goods.append("рация в кабине" if progress>=7 else "рация")
-	if collected.has("Q02") and progress<6: goods.append("деталь")
+	if carries("radio") or progress>=7: goods.append("рация в кабине" if progress>=7 else "рация")
+	if carries("part"): goods.append("деталь")
 	return " · ".join(goods)
 
 func _refresh_heal_shortcut() -> void:
@@ -418,14 +522,17 @@ func snapshot() -> Dictionary:
 	var dead := []
 	for id in threats:
 		if not is_instance_valid(threats[id]) or threats[id].health<=0: dead.append(id)
-	return {"progress":progress,"defense_active":defense_active,"medkits":medkits,"collected":collected.keys(),"dead":dead,"training_barrier":is_instance_valid(barrier) and not barrier.is_queued_for_deletion()}
+	return {"pockets":loot.pockets.duplicate(),"inventory":loot.inventory.duplicate(),"searched":loot.searched.duplicate(),"progress":progress,"defense_active":defense_active,"medkits":medkits,"collected":collected.keys(),"dead":dead,"training_barrier":is_instance_valid(barrier) and not barrier.is_queued_for_deletion()}
 
 func can_save() -> bool:
 	return not defense_active and observed_at<=0 and active_id=="" and stage.player.is_on_floor() and not stage.player.model.death_ragdoll.active
 
 func restore(state: Dictionary) -> void:
+	loot.pockets = state.get("pockets",{}).duplicate()
+	if state.get("inventory") is Dictionary and loot.inventory.is_empty() and stage.pack.gear=="": stage.pack.restore({"items":state.inventory})
+	if state.get("searched") is Dictionary: loot.searched = state.searched.duplicate()
 	progress = clampi(int(state.progress),0,8) if state.get("progress") is float else 0
-	medkits = clampi(int(state.medkits),0,4) if state.get("medkits") is float else 0
+	medkits = clampi(int(state.get("medkits",0)),0,1000)
 	for id in state.get("collected",[]) if state.get("collected") is Array else []:
 		if holders.has(id): collected[id] = true
 	if not state.has("defense_active"):
@@ -439,6 +546,7 @@ func restore(state: Dictionary) -> void:
 		threats[id].queue_free()
 		threats.erase(id)
 	if state.get("training_barrier",true)==false and is_instance_valid(barrier): barrier.queue_free()
+	if defense_active: _signal()
 	wave_delay = 4.0 if defense_active else 0.0
 	_refresh()
 	if progress>=7: radio.show()

@@ -46,6 +46,33 @@ func resolve_strike(enemy: Node3D,damage: float) -> void:
 		hint.show()
 	else: stage.player.take_damage(damage)
 
+var grabbing := false
+
+func grab(enemy) -> bool:
+	if is_instance_valid(attacker) or not enemy.has_node("BlastRecovery"): return false
+	if not stage.bullet_time.request("qte","Захват при обыске",true): return false
+	attacker = enemy
+	grabbing = true
+	enemy.get_node("BlastRecovery").left = 0
+	enemy.knockdown_left = 0
+	enemy.facing = 1 if stage.player.position.x>=enemy.position.x else -1
+	incoming_damage = enemy.tuning.attack_damage
+	hint.text = "[ %s ] Вырваться из захвата"%preload("res://scripts/ui/control_bindings.gd").caption("core_evade")
+	hint.show()
+	timer.start(stage.bullet_time.active_left)
+	return true
+
+func _input(event:InputEvent) -> void:
+	if not grabbing or stage.paused or not event.is_pressed() or event.is_echo(): return
+	if not (event is InputEventKey or event is InputEventMouseButton): return
+	get_viewport().set_input_as_handled()
+	_resolve(event.is_action_pressed("core_evade"))
+
+func _process(_dt:float) -> void:
+	if not grabbing: return
+	timer.paused = stage.paused
+	if not is_instance_valid(attacker) or attacker.health<=0 or stage.player.health<=0: clear()
+
 func _resolve(evaded: bool) -> void:
 	var enemy := attacker
 	clear()
@@ -56,6 +83,12 @@ func _resolve(evaded: bool) -> void:
 	else: stage.player.take_damage(incoming_damage)
 
 func clear() -> void:
+	if grabbing:
+		grabbing = false
+		timer.paused = false
+		stage.pack.finish_action()
+		hint.text = "[ Q ] Последний шанс · уклониться"
+		if stage.bullet_time.active_kind=="qte": stage.bullet_time.cancel()
 	attacker = null
 	timer.stop()
 	hint.hide()

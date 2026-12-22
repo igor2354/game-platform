@@ -20,6 +20,48 @@ func key(code: Key) -> void:
 	event.pressed = true
 	Input.parse_input_event(event)
 
+func collect_weapon(stage,drag: bool) -> void:
+	await frames(118)
+	var bag = stage.pack
+	check(bag.visible and stage.player.crouching and bag.nearby().has("W01"),"search crouch and surroundings")
+	if not bag.visible: return
+	var source: Button
+	for child in bag.vicinity.get_children():
+		if child is Button and child.text.contains("STG"): source = child
+	if source:
+		if drag:
+			var cell = bag.grid.find_children("*","GridContainer",true,false)[0].get_child(0)
+			var press := InputEventMouseButton.new()
+			press.button_index = MOUSE_BUTTON_LEFT
+			press.pressed = true
+			press.position = source.get_global_rect().get_center()
+			root.push_input(press,true)
+			for dest in [press.position+Vector2(24,0),cell.get_global_rect().get_center()]:
+				var move := InputEventMouseMotion.new()
+				move.button_mask = MOUSE_BUTTON_MASK_LEFT
+				move.relative = dest-press.position
+				move.position = dest
+				root.push_input(move,true)
+				await process_frame
+			press.pressed = false
+			press.position = cell.get_global_rect().get_center()
+			root.push_input(press,true)
+			await process_frame
+		else:
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_LEFT
+			event.pressed = true
+			event.double_click = true
+			event.position = source.get_global_rect().get_center()
+			root.push_input(event,true)
+			await frames(106)
+			check(not bag.items.has("stg44") and bag.found.known,"double click studies without pickup")
+			bag.transfer("W01")
+	check(bag.items.has("stg44") and stage.combat.gun.weapon_id=="m1911","store first")
+	bag.equip("stg44")
+	bag.close()
+	await frames(4)
+
 func run() -> void:
 	var menu := FRONTEND.instantiate()
 	menu.load_user_settings = false
@@ -62,7 +104,7 @@ func run() -> void:
 	stage.player.position = stage.geometry.point(stage.geometry.markers.W01.position+Vector2(0,.6*stage.geometry.H))+Vector3.UP*.015
 	await frames(7)
 	key(KEY_E)
-	await frames(8)
+	await collect_weapon(stage,false)
 	check(story.progress==2 and stage.combat.gun.weapon_id=="stg44","STG pickup uses the interaction key")
 	stage.combat.gun.reserve = 23
 	check(stage.save_checkpoint("В деревне"),"checkpoint writes a second revision")
@@ -95,7 +137,7 @@ func run() -> void:
 	await frames(3)
 	key(KEY_E)
 	await frames(4)
-	check(story.progress==3,"E starts the convoy defense")
+	check(story.progress==3 and story.collected.has("Q01") and story.signal_voice.playing,"E takes the radio and sounds the vehicle alarm")
 	var totals := [0,0,0]
 	var defeated := {}
 	story.wave_delay = 0.0
@@ -104,7 +146,10 @@ func run() -> void:
 		var lead: Node3D = story.wave_enemies[0]
 		var entry_x := lead.position.x
 		await frames(100)
-		check(lead.position.x>entry_x+.12,"the leading wave enemy advances from the left approach under its own movement")
+		# After relocation the camera can still cover the left entry. Both flanks
+		# are legal but the first enemy must close distance under its own motion.
+		var goal_x: float = lead.assigned_goal.x
+		check(absf(lead.position.x-goal_x)<absf(entry_x-goal_x)-.12,"wave closes on convoy: %.2f -> %.2f toward %.2f"%[entry_x,lead.position.x,goal_x])
 	else: check(false,"the first wave has an advancing enemy")
 	for step in 20:
 		if story.progress!=3: break
@@ -153,7 +198,10 @@ func run() -> void:
 	story = stage.story
 	stage.player.set_invulnerable(true)
 	var marks: Array = stage.geometry.map_landmarks.filter(func(mark): return mark.has("category"))
-	check(marks.size()==18 and marks.all(stage.map_panel.marker_visible),"the map registers all 18 pickups and interactions before exploration")
+	check(marks.size()==18 and marks.filter(stage.map_panel.marker_visible).size()==3,"normal map shows interactions only")
+	stage.map_panel.teleport_mode = true
+	check(marks.all(stage.map_panel.marker_visible),"debug map retains all pickups")
+	stage.map_panel.teleport_mode = false
 	key(KEY_M)
 	await frames(4)
 	check(stage.map_panel.visible and stage.map_panel.shapes.size()>20,"the gameplay map opens with the level geometry")
@@ -169,10 +217,10 @@ func run() -> void:
 	key(KEY_E)
 	await frames(5)
 	check(story.defense_active and not story.collected.has("O01") and stage.combat.gun.weapon_id=="m1911","defense starts without binoculars or STG")
-	move_to_marker(stage,"W01")
-	await frames(3)
+	stage.player.relocate(stage.geometry.point(stage.geometry.markers.W01.position+Vector2(0,.6*stage.geometry.H))+Vector3.UP*.015,false)
+	await frames(18)
 	key(KEY_E)
-	await frames(5)
+	await collect_weapon(stage,true)
 	check(story.progress==5 and story.defense_active and not story.collected.has("O01") and stage.combat.gun.weapon_id=="stg44","STG pickup works after defense starts without rolling back objectives")
 	check(not stage.map_panel.marker_visible(marks.filter(func(mark): return mark.id=="W01")[0]),"collected weapon disappears from the map")
 	move_to_marker(stage,"O03")

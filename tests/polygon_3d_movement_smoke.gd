@@ -107,11 +107,15 @@ func run() -> void:
  Input.action_press("core_jump")
  await frames(8)
  check(player.parkour.active,"native parkour entry")
- await frames(120)
+ # Holding both keys after landing starts a second vault and a ledge grab.
+ var landing: Vector3 = player.traversal_adapter.to3(player.parkour.destination)
+ for i in 120:
+  if not player.parkour.active: break
+  await physics_frame
  Input.action_release("core_right")
  Input.action_release("core_jump")
  print("PARKOUR END ",player.position)
- check(not player.parkour.active,"native parkour completion")
+ check(not player.parkour.active and player.position.distance_to(landing)<.10,"native parkour completion")
  place(100)
  player.position.y=-4
  await frames(2)

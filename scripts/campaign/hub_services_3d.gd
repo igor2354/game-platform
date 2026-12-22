@@ -69,6 +69,7 @@ func _add_menu() -> void:
 	options = VBoxContainer.new()
 	menu.add_child(options)
 	report = Label.new()
+	stage.game_hud.attach("objective","Хаб",report)
 	report.position = Vector2(24,277)
 	layer.add_child(report)
 
@@ -122,8 +123,12 @@ func _barter_ammo() -> void:
 	if stage.player.grenades.count<1:
 		report.text = "Нужна граната"
 		return
+	var gun = stage.combat.gun
+	if stage.pack.room(gun.weapon_id)<gun.tuning.magazine_capacity*2:
+		report.text = "Освободите место для патронов"
+		return
 	stage.player.grenades.count-=1
-	stage.combat.gun.reserve+=stage.combat.gun.tuning.magazine_capacity*2
+	stage.pack.add_rounds(gun.weapon_id,gun.tuning.magazine_capacity*2)
 	_changed("Патроны получены")
 
 func _barter_grenade() -> void:
@@ -132,13 +137,20 @@ func _barter_grenade() -> void:
 	_changed("Граната получена")
 
 func _barter_weapon(id: String) -> void:
-	if stage.combat.loadout.primary==id:
-		report.text = "Это оружие уже в снаряжении"
+	var bag = stage.pack
+	var old:String = bag.slot_id(1)
+	if old!="" and bag.used()+bag.layout.span(old)>bag.capacity():
+		report.text = "Освободите место для прежнего оружия"
 		return
 	if not _spend(35): return
-	var remaining: int = stage.combat.gun.reserve
-	stage.combat.configure_loadout(id)
-	stage.combat.gun.reserve = remaining
+	var key:String = bag.fresh(id)
+	var roll := randf()
+	var quality := 96.0 if roll<.025 else 79.0 if roll<.15 else 62.0
+	var slots = stage.combat.loadout
+	bag.change(id,"reserve",bag.rounds(id,"reserve"))
+	slots.copies[key] = {"id":id,"condition":quality,"known":true,"mag":bag.defaults(id).magazine_capacity}
+	bag.items[key] = 1
+	bag.assign_weapon(key,"",1,false)
 	_changed("Оружие получено")
 
 func _upgrade() -> void:
@@ -148,6 +160,7 @@ func _upgrade() -> void:
 		return
 	if not _spend(30): return
 	upgraded_weapons.append(id)
+	stage.combat.gun.condition[id] = minf(100,stage.combat.gun.condition.get(id,48.0)+17.0)
 	_apply_upgrade()
 	_changed("Разброс уменьшен на 15%")
 
@@ -200,12 +213,27 @@ func _process(dt: float) -> void:
 		unlocked.U2 = true
 		_changed("Хаб защищён · дополнительная палата U2 открыта")
 		return
-	for i in siege+2:
+	var side: float = -1 if siege==1 else 1
+	var entries: Array[Vector3] = []
+	for flank in [side,-side]:
+		entries.clear()
+		for i in siege+2:
+			var origin: Vector3 = stage.geometry.point(GEOMETRY.point(GATE.x+flank*(15+i*2.1),0))
+			if i>0: origin.x += flank*maxf(0,(entries.back().x-origin.x)*flank+1.2)
+			var entry: Vector3 = stage.combat.wave_entry(origin,flank,18.0)
+			if not entry.is_finite(): break
+			entries.append(entry)
+		if entries.size()==siege+2:
+			side = flank
+			break
+	if entries.size()!=siege+2:
+		wave_delay = .25
+		return
+	for entry in entries:
 		var enemy := preload("res://scripts/core/zombie_3d.gd").new()
 		enemy.tuning = stage.combat.zombie_settings
 		enemy.target = stage.player
-		var side: float = -1 if siege==1 else 1
-		enemy.position = stage.geometry.point(GEOMETRY.point(GATE.x+side*(15+i*2.1),-.18))
+		enemy.position = entry
 		enemy.facing = -side
 		enemy.assigned_goal = stage.geometry.point(GEOMETRY.point(GATE.x,0))
 		stage.combat.add_child(enemy)
@@ -223,7 +251,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func _reward() -> void:
 	if job==3:
 		job = 4
-		stage.combat.gun.reserve+=60
+		var weapon: String = stage.combat.gun.weapon_id
+		var left: int = 60-stage.pack.add_rounds(weapon,60)
+		if left>0: stage.pack.place_drop({"id":weapon,"rounds":left},stage.player.global_position+Vector3.UP*.15)
 		stage.player.grenades.count+=2
 		_changed("Награда получена")
 

@@ -22,6 +22,7 @@ func build() -> void:
 		["reactions_enabled", "Реакции и потеря устойчивости"],
 		["penetration_enabled", "Сквозные попадания по анатомическим хитбоксам"],
 		["geometric_wounds_enabled", "Локальные повреждения сетки от попаданий"],
+		["partial_head","Частичное разрушение головы"],
 		["dismemberment_enabled", "Отделение исходной геометрии"]
 	]:
 		var button := CheckButton.new()

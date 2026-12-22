@@ -69,7 +69,11 @@ func run() -> void:
 	for i in 3:
 		story.wave_delay = 0
 		await frames(4)
-		for enemy in story.enemies: enemy.set_current_health(0)
+		for enemy in story.enemies:
+			if enemy.health<=0: continue
+			var x: float = stage.camera.unproject_position(enemy.global_position).x
+			check(x<0 or x>root.get_visible_rect().size.x,"siege enters offscreen")
+			enemy.set_current_health(0)
 	check(story.job==3 and story.unlocked.U2 and story.enemies.size()==7,"clearing the two siege groups unlocks the ward")
 	menu.return_to_menu()
 	await frames(5)

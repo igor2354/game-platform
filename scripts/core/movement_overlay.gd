@@ -43,6 +43,19 @@ var air_dash_toggle: CheckButton
 var export_button: Button
 var import_button: Button
 var hosted := false
+var native_impact := false
+var weapon_tabs: TabBar
+var preview: CoreShootingSettings
+
+func selected_model() -> String:
+	return weapon_tabs.get_tab_metadata(weapon_tabs.current_tab)
+
+func edit_target(key:String) -> Resource:
+	if preview and preview.model_values().has(key): return preview
+	return settings
+
+func commit_preview() -> void:
+	if preview: settings.models[selected_model()]=preview.model_values()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -63,6 +76,14 @@ func _ready() -> void:
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation",6)
 	panel.add_child(content)
+	if native_impact:
+		weapon_tabs = TabBar.new()
+		weapon_tabs.focus_mode=Control.FOCUS_NONE
+		content.add_child(weapon_tabs)
+		for entry in preload("res://scripts/campaign/catalog.gd").WEAPONS:
+			weapon_tabs.add_tab(entry.name)
+			weapon_tabs.set_tab_metadata(weapon_tabs.tab_count-1,entry.id)
+		weapon_tabs.tab_changed.connect(func(_i): _sync())
 	var heading := HBoxContainer.new()
 	content.add_child(heading)
 	var title := _label(heading_text,19)
@@ -115,6 +136,7 @@ func _ready() -> void:
 			box.add_child(hint)
 		for entry in switches:
 			if entry[2] != group: continue
+			if not native_impact and entry[0] in ["flesh_enabled","impact_pools"]: continue
 			var toggle := CheckButton.new()
 			toggle.text = entry[1]
 			toggle.tooltip_text = entry[3]
@@ -248,6 +270,12 @@ func _ready() -> void:
 			box.add_child(hint)
 		for param in params:
 			if param[6] != group: continue
+			if group=="Импакт":
+				if not native_impact and (param[0].begins_with("flesh_") or param[0]=="drop_pool_scale"): continue
+				if native_impact and param[0]=="flesh_count":
+					_add_section(box,"Плоть и потроха","Куски останавливаются на опоре. Скольжение задаёт максимальное смещение в момент контакта.")
+				if native_impact and param[0]=="enemy_impact_count":
+					_add_section(box,"Брызги крови","Время рассеивания меняет вытягивание капель в полёте. Следы остаются до выхода с карты.")
 			if settings is CoreShootingSettings and group == "Отдача":
 				match param[0]:
 					"aim_mouse_sensitivity": _add_section(box,"Курсор и автокомпенсация","Чувствительность мыши доступна в настройках управления.\n0× компенсации — только вручную.")
@@ -394,6 +422,8 @@ func _add_row(parent: VBoxContainer,param: Array) -> void:
 	slider.min_value = param[2]
 	slider.max_value = param[3]
 	slider.step = 0 if fractional_bound else param[4]
+	if settings is CoreMovementSettings and key in ["run_speed","slow_walk_speed","sprint_speed","climb_speed","stairs_speed","dash_speed","ladder_snap_speed"]:
+		slider.exp_edit = true
 	slider.focus_mode = Control.FOCUS_NONE
 	slider.custom_minimum_size.y = 18
 	slider.value_changed.connect(_change_value.bind(key))
@@ -439,13 +469,15 @@ func _input(event: InputEvent) -> void:
 
 func _change_value(value: float,key: String) -> void:
 	if syncing: return
-	settings.set_parameter(key,value)
+	edit_target(key).set_parameter(key,value)
+	commit_preview()
 	_sync()
 	settings_changed.emit()
 	flash_left = 0
 
 func _change_fire_mode(index: int) -> void:
-	settings.set_fire_mode(index)
+	edit_target("fire_mode").set_fire_mode(index)
+	commit_preview()
 	_sync()
 	flash_left = 0
 
@@ -466,7 +498,8 @@ func _change_damage_reaction(enabled: bool) -> void:
 
 func _change_feature_switch(enabled: bool,key: String) -> void:
 	if syncing: return
-	settings.set(key,enabled)
+	edit_target(key).set(key,enabled)
+	commit_preview()
 	_sync()
 	settings_changed.emit()
 	flash_left = 0
@@ -487,6 +520,18 @@ func _change_slide_knockdown(enabled: bool) -> void:
 
 func _sync() -> void:
 	syncing = true
+	var live := settings
+	preview=null
+	if weapon_tabs:
+		var id := selected_model()
+		if id!=settings.current_model:
+			preview=CoreShootingSettings.new()
+			preview.apply_values(settings.as_dictionary())
+			preview.apply_values(settings.models[id])
+			settings=preview
+		for key in rows:
+			if key.begins_with("reload_normal_") or key.begins_with("reload_drop_"):
+				rows[key].slider.get_parent().visible=key.ends_with("_"+id)
 	if fire_mode_selector: fire_mode_selector.select(settings.fire_mode)
 	if camera_limits_toggle: camera_limits_toggle.set_pressed_no_signal(settings.limit_to_level)
 	if character_filter_toggle: character_filter_toggle.set_pressed_no_signal(settings.character_linear_filter)
@@ -501,6 +546,7 @@ func _sync() -> void:
 		if rows[key].metric: rows[key].metric.text = CoreWorldUnits.format(float(settings.get(key)),rows[key].metric_kind)
 	syncing = false
 	_update_readout()
+	settings=live
 	_update_status()
 
 func _update_readout() -> void:
@@ -536,10 +582,14 @@ func _update_readout_values() -> void:
 		if tabs.get_tab_title(tabs.current_tab) == "Бочки":
 			readout.text = "Красная — взрывная · коричневая — топливная\nТечь после %.0f попаданий · огонь %.0f px/с\nG — уложить / катить / отпустить · урон от %.0f px/с\nСбивание от %.0f px/с · F8 восстанавливает бочки." % [settings.barrel_leak_hits,settings.fuel_spread_speed,settings.barrel_impact_min_speed,settings.barrel_knockdown_speed]
 			return
+		if "3D" in heading_text:
+			readout.text = "Игровой персонаж · %.0f%% · жёсткость %.0f · затухание %.1f /с\nЗомби · %.0f%% · жёсткость %.0f · затухание %.1f /с\nПри нулевом напряжении сопротивление отключено." % [settings.player_tension*100,settings.player_stiffness,settings.player_damping,settings.muscle_tension*100,settings.muscle_stiffness,settings.muscle_damping]
+			return
 		readout.text = "Напряжение: %.0f%% · жёсткость: %.0f\nЗатухание: %.1f /с\nПолзунки и числа действуют сразу; F8 восстанавливает весь полигон." % [settings.muscle_tension*100,settings.muscle_stiffness,settings.muscle_damping]
 		return
 	if settings is CoreZombieSettings:
 		match tabs.get_tab_title(tabs.current_tab):
+			"Классы": readout.text = "Здоровье и включение классов применятся при появлении врага или сбросе через F7.\nСкорость меняется сразу и влияет на патруль и погоню.\nПолзание регулируется отдельно."
 			"Зрение": readout.text = "Сектор: %.0f° · Обнаружение: %.0f px\nСмещение X: %.0f px · X+ вперёд, X− назад\nF1 — сектор и слух; со спины может услышать." % [settings.vision_angle,settings.detection_range,settings.vision_offset_x]
 			"Освещение": readout.text = "Без света: дальность %.0f px · угол %.1f°\nЛампа %.0f HP · радиус %.0f px · яркость %.2f×\nФоновый свет плавно возвращает обычное зрение.\nВыстрел по лампе остаётся слышен." % [settings.detection_range*settings.dark_vision_range,settings.vision_angle*settings.dark_vision_angle,settings.lamp_health,settings.lamp_radius,settings.lamp_intensity]
 			"Слух": readout.text = "Шаги: %.0f px · выстрел: %.0f px\nДэш: %.0f px · через преграду: %.0f%%\nШум запоминается на %.1f с; 0 px — глухой." % [settings.hearing_range*settings.movement_noise_multiplier,settings.hearing_range*settings.shot_noise_multiplier,settings.hearing_range*settings.movement_noise_multiplier*2,settings.noise_occlusion_multiplier*100,settings.noise_memory_time]
@@ -572,6 +622,9 @@ func _update_readout_values() -> void:
 			return
 		if tabs.get_tab_title(tabs.current_tab) == "Визуал":
 			readout.text = "Пиксели: %s · размер %.0f px · Нуар: %s\nБлюр героя: %.0f%% · радиус до %.0f px\nИнтерфейс, прицел и все меню — полное разрешение." % ["вкл." if settings.pixel_enabled else "выкл.",settings.pixel_size,"вкл." if settings.noir_enabled else "выкл.",settings.character_blur_strength*100,settings.character_blur_length]
+			return
+		if "3D" in heading_text:
+			readout.text = "Приближение %.2f×\nПлавная смена стороны за %.2f с · минимум 0,30 с\nСкорость слежения 0 — без задержки за героем." % [settings.zoom,maxf(.30,settings.look_turn_duration)]
 			return
 		readout.text = "Приближение камеры: %.2f× · Видимая ширина %s\nX+: камера правее героя · Y+: ниже\nДопуск от вертикали вверх/вниз: ±%.0f°\nСмена стороны: %.2f с · 0 — мгновенно\nСкорость слежения 0 — без задержки за героем." % [settings.zoom,CoreWorldUnits.distance(get_viewport_rect().size.x/settings.zoom),settings.vertical_aim_deadzone,settings.look_turn_duration]
 		return

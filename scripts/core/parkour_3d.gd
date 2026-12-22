@@ -18,6 +18,9 @@ var progress := 0.0
 var direction := 1.0
 var cooldown := 0.0
 var source: PhysicsBody3D
+var prop_origin := Vector3.ZERO
+var free_hop := false
+const PROP = preload("res://scripts/core/world_prop_3d.gd")
 var ledge := Vector2.ZERO
 var destination := Vector2.ZERO
 var waypoints := PackedVector2Array()
@@ -51,6 +54,7 @@ func _init(actor: RefCounted) -> void:
 
 func cancel(delay := true) -> void:
  active = false
+ free_hop = false
  clear_running_jump()
  standing_grab = false
  standing_leap_time = 0.0
@@ -77,6 +81,10 @@ func _ray(a: Vector2,b: Vector2,mask := SURFACES) -> Dictionary:
  return hit
 func _surface(hit: Dictionary) -> bool:
  return not hit.is_empty() and hit.collider is StaticBody3D
+func _barrier(hit: Dictionary) -> bool:
+ if _surface(hit): return true
+ var body = hit.get("collider")
+ return body is PROP and body.world_interactable() and not body.handled and not body.finish_pending and body.linear_velocity.length_squared()<.09 and body.angular_velocity.length_squared()<.25
 func _clear_at(feet: Vector2) -> bool:
  return player.actor.clear_at(player.to3(feet))
 func _clear_segment(a: Vector2,b: Vector2) -> bool:
@@ -85,7 +93,7 @@ func _clear_segment(a: Vector2,b: Vector2) -> bool:
  query.shape = player.actor.capsule
  query.transform.origin = player.to3(a)+Vector3.UP*player.actor.height*.5
  query.motion = player.to3(b)-player.to3(a)
- query.collision_mask = 1
+ query.collision_mask = SURFACES
  query.exclude = [player.actor.get_rid()]
  query.margin = .0001
  return player.actor.get_world_3d().direct_space_state.cast_motion(query)[0]>=1.0
@@ -179,7 +187,7 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
  for height_probe in probes:
   var origin := feet-Vector2(0,minf(height_probe,max_height))
   var wall := _ray(origin,origin+Vector2(direction*reach,0))
-  if not _surface(wall) or wall.normal.x*direction > (-.42 if held_move else -.85): continue
+  if not _barrier(wall) or wall.normal.x*direction > (-.42 if held_move else -.85): continue
   var edge_x: float = wall.position.x
   var id: int = wall.collider.get_instance_id()
   var key := Vector2i(id, roundi(edge_x/3.0)) if held_move else Vector2i(id, 0)
@@ -187,7 +195,8 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   visited[key] = edge_x
   var damaged_terrain: bool = held_move and wall.collider.has_meta("terra_owner")
   var top := _ray(Vector2(edge_x+direction*2,feet.y-max_height-1),Vector2(edge_x+direction*2,feet.y-(2.0 if damaged_terrain else 8.0)))
-  if not _surface(top) or top.normal.y > (-cos(player.floor_max_angle) if held_move else -.85): continue
+  if not _barrier(top) or top.normal.y > (-cos(player.floor_max_angle) if held_move else -.85): continue
+  if (wall.collider is PROP or top.collider is PROP) and top.collider != wall.collider: continue
   if not held_move and top.collider != wall.collider: continue
   if held_move and top.collider != wall.collider and absf(top.position.y-wall.position.y) > player.world_radius(): continue
   ledge = Vector2(edge_x,top.position.y)
@@ -201,6 +210,7 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   if height < minimum-tolerance or height > max_height+tolerance: continue
   var landing := Vector2(edge_x+direction*(player.world_radius()+3),ledge.y-SKIN)
   source = wall.collider
+  if source is PROP: prop_origin = source.global_position
   kind = "mantle"
   destination = landing
   if player.is_on_floor() and height >= min_height-tolerance and (automatic or height <= player.motion_value("parkour_vault_height")):
@@ -211,6 +221,7 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   # Vaulting needs a safe landing beyond the rail, not a full standing
   # footprint on its narrow top. Mantling still requires that footprint.
   if kind == "mantle":
+   if source is PROP: continue
    if held_move:
     destination = _uneven_landing(edge_x, ledge.y, feet.y, max_height)
     if destination == Vector2.INF: continue
@@ -268,6 +279,18 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
   hang_time = hang_duration
   duration = (player.tuning.parkour_mantle_time if kind == "mantle" else player.tuning.parkour_vault_time)/player.motion_scale()
   if automatic: duration = player.tuning.sprint_auto_vault_time
+  var tempo: float = player.tuning.mantle_rate_3d
+  if kind=="vault":
+   # Keep enough contact time across wide barriers and the shorter sprint clip.
+   var width: float = vault_width/player.actor.U
+   var fast: float = player.tuning.vault_rate_3d
+   var gain := 1.0-smoothstep(.6,1.65,width)
+   tempo = lerpf(1.0,1.0+(fast-1.0)*.25 if automatic else fast,gain) if fast>1.0 else fast
+  duration = maxf(.075,duration/tempo)
+  free_hop = kind=="vault" and source is PROP and not automatic and player.tuning.prop_hop_enabled and height<=player.HEIGHT*player.body_scale*player.tuning.prop_hop_ratio
+  if kind=="vault":
+   duration *= 1.18 + .16*smoothstep(.7,1.6,vault_width/player.actor.U)
+   if free_hop: duration *= .90
   vault_time = 0.0
   previous_vault_time = 0.0
   waypoint = 0
@@ -277,20 +300,20 @@ func try_start(axis: float,held: bool,automatic := false) -> bool:
  return false
 
 func _vault_landing(automatic := false) -> Vector2:
- # Find a far edge on the same static obstacle, with bounded work per attempt.
+ # Find the far edge of the same obstacle, with bounded work per attempt.
  var previous := 2.0
  var distance := 8.0
  var limit: float = player.motion_value("sprint_auto_max_width" if automatic else "parkour_vault_width")
  while distance <= limit+8:
   var x := ledge.x+direction*distance
   var hit := _ray(Vector2(x,ledge.y-2),Vector2(x,ledge.y+4))
-  if not _surface(hit) or hit.collider != source:
+  if hit.get("collider") != source:
    var low := previous
    var high := distance
    for i in 6:
     var mid := (low+high)*.5
     var probe := _ray(Vector2(ledge.x+direction*mid,ledge.y-2),Vector2(ledge.x+direction*mid,ledge.y+4))
-    if _surface(probe) and probe.collider == source: low = mid
+    if probe.get("collider") == source: low = mid
     else: high = mid
    if high > limit: return Vector2.INF
    var landing_x: float = ledge.x+direction*(high+player.world_radius()+3)
@@ -316,7 +339,7 @@ func tick(delta: float,held: bool,cancel_requested: bool,input_allowed: bool) ->
  player.velocity = Vector2.ZERO
  var jump_pressed := held and not jump_was_held
  jump_was_held = held
- if not is_instance_valid(source) or source.collision_layer & SURFACES == 0 or (source is RigidBody3D and not source.sleeping) or not player.tuning.parkour_enabled or (sprint_assist and not player.tuning.sprint_auto_parkour_enabled):
+ if not is_instance_valid(source) or source.collision_layer & SURFACES == 0 or (source is PROP and (not _barrier({"collider":source}) or source.global_position.distance_to(prop_origin)>.08)) or not player.tuning.parkour_enabled or (sprint_assist and not player.tuning.sprint_auto_parkour_enabled):
   cancel()
   return
  if not input_allowed: return
@@ -330,7 +353,7 @@ func tick(delta: float,held: bool,cancel_requested: bool,input_allowed: bool) ->
   return
  if stage == "ledge_jump":
   climb_requested = climb_requested or jump_pressed
-  standing_leap_time = minf(standing_leap_time+delta,STANDING_LEAP_SECONDS)
+  standing_leap_time = minf(standing_leap_time+delta*player.tuning.mantle_rate_3d,STANDING_LEAP_SECONDS)
   progress = standing_leap_time/STANDING_LEAP_SECONDS
   var next := standing_launch.lerp(entry_feet,smoothstep(STANDING_TAKEOFF,1.0,progress))
   if player.move_and_collide(next-player.global_position):
@@ -342,7 +365,7 @@ func tick(delta: float,held: bool,cancel_requested: bool,input_allowed: bool) ->
    _begin_segment()
   return
  if stage == "ledge_hang":
-  hang_time = maxf(0,hang_time-delta)
+  hang_time = maxf(0,hang_time-delta*player.tuning.mantle_rate_3d)
   var axis := Input.get_axis("core_left","core_right")
   if jump_pressed or (not running_grab and held and player.tuning.parkour_hold_move_enabled and signf(axis)==direction):
    climb_requested = true

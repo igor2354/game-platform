@@ -121,7 +121,9 @@ func run() -> void:
 	profile.explosion_radius = 300
 	profile.explosion_damage = 10
 	await frames(3)
+	var start_us := Time.get_ticks_usec()
 	load("res://scripts/core/explosion_3d.gd").spawn(stage,zombie.global_position+Vector3.UP*.8,profile)
+	print("BLAST_US ",Time.get_ticks_usec()-start_us)
 	check(zombie.damage_system.detached.has("upper_arm_L") and zombie.damage_system.detached.has("thigh_R"),"direct explosion can sever limbs")
 	stage.queue_free()
 	await process_frame

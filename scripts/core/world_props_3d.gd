@@ -24,6 +24,27 @@ var kick_queued := false
 var kick_left := 0.0
 var kick_facing := 1.0
 var kick_hit := false
+var kick_hold := ""
+var charging := false
+var windup := 0.0
+var charge := 0.0
+var power := 1.0
+var retreat := 0.0
+
+func hold_kick(action:String) -> void:
+	if stage.player.tuning.kick_charge_enabled and can_kick() and kick_left<=0:
+		kick_hold = action
+
+func holding() -> bool:
+	return kick_hold!="" and Input.is_action_pressed(kick_hold) and stage.player.tuning.kick_charge_enabled
+
+func charge_motion(dt:float) -> float:
+	var before := retreat
+	if charging:
+		retreat = move_toward(retreat,.14,dt*.72)
+	else:
+		retreat = move_toward(retreat,0.0,dt*1.35)
+	return before-retreat
 var fixture_reset_steps := 0
 var fuel_time := 0.0
 var puddle_mesh := CylinderMesh.new()
@@ -70,6 +91,8 @@ func reset(immediate := false) -> void:
 		fixture_reset_steps = 2
 
 func spawn_fixtures() -> void:
+	if stage.geometry.has_method("spawn_course_props"):
+		stage.geometry.spawn_course_props(self)
 	if "map_id" in stage.geometry:
 		return
 	spawn_prop(PROP.Kind.CRATE,stage.geometry.point(Vector2(-560,590)))
@@ -151,6 +174,9 @@ func queue_grab(lift: bool) -> void:
 
 func cancel_grab_key() -> void:
 	grab_key_left = 0.0
+	kick_hold = ""
+	if charging: kick_left = 0.0
+	charging = false
 	grab_on_timeout = false
 	kick_queued = false
 	pending_grab = -1
@@ -162,6 +188,7 @@ func handle_grab_key(lift: bool) -> void:
 	elif grab_key_left>0.0:
 		queue_kick()
 	elif not kick_queued and kick_left<=0.0:
+		hold_kick("core_grab")
 		grab_key_left = stage.player.tuning.kick_3d_double_tap
 		grab_on_timeout = not is_instance_valid(grabbed)
 		if not grab_on_timeout: queue_grab(false)
@@ -175,7 +202,7 @@ func queue_kick() -> void:
 func can_kick() -> bool:
 	var player = stage.player
 	return player.tuning.kick_3d_enabled and player.is_on_floor() and player.health>0 \
-		and not player.model.death_ragdoll.active and not player.climbing and not player.parkour.active \
+		and player.field_action=="" and not player.model.death_ragdoll.active and not player.climbing and not player.parkour.active \
 		and player.traversal.is_empty() and player.dash_left<=0 and player.slide_left<=0 \
 		and player.get_up_left<=0 and not player.crouching and not player.grenades.busy() \
 		and not is_instance_valid(grabbed) and not stage.bullet_time_actions.finishing() \
@@ -186,7 +213,17 @@ func tick_kick(dt: float) -> void:
 	if kick_left<=0.0: return
 	if not can_kick():
 		kick_left = 0.0
+		cancel_grab_key()
 		return
+	if KICK_SECONDS-kick_left>=.12 and holding():
+		charging = true
+		windup += dt
+		if windup<.19: return
+		charge = minf(1,charge+dt/maxf(.3,stage.player.tuning.kick_charge_time))
+		power = lerpf(1,stage.player.tuning.kick_charge_power,charge)
+		return
+	charging = false
+	if not holding(): kick_hold = ""
 	var elapsed_before := KICK_SECONDS-kick_left
 	kick_left = maxf(0.0,kick_left-dt)
 	var elapsed := KICK_SECONDS-kick_left
@@ -205,7 +242,7 @@ func kick_contact(elapsed := KICK_CONTACT) -> bool:
 	var space := get_world_3d().direct_space_state
 	var hit := {}
 	var distance := INF
-	for height in [.22,.43,.65,.85,1.05,1.20]:
+	for height in [1.05,.85,1.20,.65,.43,.22]:
 		var origin: Vector3 = player.global_position+Vector3.UP*height
 		var query := PhysicsRayQueryParameters3D.create(origin,origin+direction*reach,1|4|8,[player.get_rid()])
 		query.hit_from_inside = true
@@ -215,14 +252,17 @@ func kick_contact(elapsed := KICK_CONTACT) -> bool:
 			distance = origin.distance_squared_to(probe.position)
 	if hit.is_empty(): return false
 	var body = hit.collider
-	var speed: float = player.tuning.kick_3d_push_speed
+	var speed: float = player.tuning.kick_3d_push_speed*power
 	if body is PROP and not body.freeze and not body.finish_pending and body.world_interactable():
 		if elapsed<KICK_CONTACT: return false
 		# Use the rigid-body impulse only. Barrel damage and ignition stay on their own paths.
-		body.apply_central_impulse(direction*minf(body.mass*speed,24.0))
+		if body.is_barrel():
+			body.kick_roll(direction.x*player.tuning.kick_barrel_speed*power)
+		else:
+			body.apply_central_impulse(direction*minf(body.mass*speed,24.0*power))
 		return true
 	elif body is CharacterBody3D and body.has_method("receive_kick"):
-		return body.receive_kick(direction*speed,player.tuning.kick_3d_knockdown_chance,player.tuning.kick_3d_stagger_duration,player.tuning.kick_3d_knockdown_duration)
+		return body.receive_kick(direction*speed,player.tuning.kick_3d_knockdown_chance*power,player.tuning.kick_3d_stagger_duration,player.tuning.kick_3d_knockdown_duration,hit.position)
 	return false
 
 func toggle_grab(lift := false) -> void:
@@ -433,11 +473,20 @@ func _physics_process(dt: float) -> void:
 			pending_grab = -1
 			release_grab()
 		if can_kick() and kick_left<=0.0:
+			windup = 0
+			charge = 0
+			power = 1
+			retreat = 0
+			charging = false
 			kick_left = KICK_SECONDS
 			kick_hit = false
 	if grab_key_left>0.0:
 		grab_key_left = maxf(0.0,grab_key_left-dt)
-		if grab_key_left<=0.0 and grab_on_timeout: queue_grab(false)
+		if grab_key_left<=0.0 and grab_on_timeout:
+			if holding() and can_kick(): queue_kick()
+			else:
+				kick_hold = ""
+				queue_grab(false)
 	if pending_grab>=0:
 		var lift := pending_grab==1
 		pending_grab = -1

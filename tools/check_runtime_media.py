@@ -25,6 +25,11 @@ def main() -> int:
         directories[:] = [d for d in directories if d not in {".git", ".godot", "__pycache__"}]
         files.extend(Path(parent) / name for name in names)
     actual = {p.relative_to(PROJECT).as_posix() for p in files if p.suffix.lower() in MEDIA_EXT}
+    # These skinned meshes and the grab clip are packaged as native resources.
+    zombie = PROJECT / "resources/core/zombie_3d"
+    actual.update(p.relative_to(PROJECT).as_posix() for p in (zombie / "looks").glob("*.res"))
+    if (zombie / "grab.res").is_file():
+        actual.add("resources/core/zombie_3d/grab.res")
     errors = [f"Unlisted media (move outside or approve and connect): {p}" for p in sorted(actual - expected)]
     errors += [f"Missing runtime media: {p}" for p in sorted(expected - actual)]
 
@@ -45,14 +50,24 @@ def main() -> int:
         for target in re.findall(r'res://([^"\'\n]+)', p.read_text(encoding="utf-8-sig")):
             if not Path(target).suffix:  # Dynamic resource directory prefix.
                 continue
-            checked_refs += 1
-            if not (PROJECT / target).is_file():
-                errors.append(f"Broken resource in {relative.as_posix()}: {target}")
+            targets = [target]
+            if target == "scenes/campaign/%s_3d.tscn":
+                targets = [target % level for level in ("village", "hub")]
+            for path in targets:
+                checked_refs += 1
+                if not (PROJECT / path).is_file():
+                    errors.append(f"Broken resource in {relative.as_posix()}: {path}")
 
     for p in files:
         if p.suffix != ".gd" or p.relative_to(PROJECT).parts[0] not in {"tools", "tests"}:
             continue
         text = p.read_text(encoding="utf-8-sig")
+        # The weapon baker writes four listed inventory textures, not captures.
+        if p == PROJECT / "tools/bake_pack_guns.gd":
+            output = 'save_png("res://resources/core/inventory/"+id+".png")'
+            ids = re.findall(r'"(\w+)":', next((line for line in text.splitlines() if 'var files :=' in line), ''))
+            if ids and all(f"resources/core/inventory/{key}.png" in expected for key in ids):
+                text = text.replace(output, "")
         if re.search(r'(?:save_png|save_jpg|save_webp)\s*\(\s*"res://', text):
             errors.append(f"Development image output still points inside project: {p.relative_to(PROJECT)}")
 

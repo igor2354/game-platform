@@ -22,10 +22,10 @@ func run():
  var worst_limit=0.0
  var worst_name=""
  var settled_limit=0.0
- for seed_value in [17,29,43,71,101,137]:
-  stage.ragdoll_settings.muscle_tension=0.0 if seed_value==71 else 1.0
-  stage.ragdoll_settings.muscle_stiffness=5000.0 if seed_value==101 else 1000.0
-  stage.ragdoll_settings.muscle_damping=0.0 if seed_value==137 else 5.0
+ for seed_value in [17,29,43,71,101,137,-71,-101,-137]:
+  stage.ragdoll_settings.player_tension=0.0 if seed_value==-71 else 1.0
+  stage.ragdoll_settings.player_stiffness=5000.0 if seed_value==-101 else 1000.0
+  stage.ragdoll_settings.player_damping=0.0 if seed_value==-137 else 5.0
   p.reset()
   p.position=Vector3(3,.02,0)
   await frames(3)
@@ -35,7 +35,7 @@ func run():
     var a=prefix+pair[0]
     var b=prefix+pair[1]
     lengths[a]={"end":b,"length":p.model._joint(a).distance_to(p.model._joint(b))*p.model.rig.global_basis.get_scale().x}
-  rag.rng.seed=seed_value
+  rag.rng.seed=absi(seed_value)
   p.take_damage(1000)
   for tick in 240:
    await frames(1)

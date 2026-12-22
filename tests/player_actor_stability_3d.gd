@@ -36,13 +36,14 @@ func run():
   for i in 120: m.animate(mode,float(i)/60,1,1.0/60)
   check(absf(angle_difference(m.rotation.y,PI/2))<.05,"travel facing "+mode)
  var enemy=s.combat.enemies[0]
+ enemy.tuning.second_wind_enabled = false
  enemy.take_projectile_hit(1000,enemy.position,Vector3.RIGHT)
  for i in 6: await physics_frame
  var r=enemy.get_node("ZombieVisual").ragdoll
- for b in r.bodies:
-  if "shin" in b.bone_name:
-   check(b.joint_type==PhysicalBone3D.JOINT_TYPE_HINGE,"knee hinge")
-   print("KNEE ",b.bone_name," limits=",b.get("joint_constraints/angular_limit_lower")," ",b.get("joint_constraints/angular_limit_upper"))
+ for joint in r.joints:
+  if "shin" in joint.b.bone_name:
+   check(joint.hinge and PhysicsServer3D.joint_get_type(joint.rid)==PhysicsServer3D.JOINT_TYPE_6DOF,"knee hinge")
+   check(is_equal_approx(rad_to_deg(joint.upper-joint.lower),145.0),"knee flexion range")
  for i in 180:
   await physics_frame
   for side in ["L","R"]:

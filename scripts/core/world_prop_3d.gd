@@ -19,6 +19,18 @@ var pause_spin := Vector3.ZERO
 var was_paused := false
 var handled := false
 var laid_down := false
+var tipping_after_kick := false
+
+func kick_roll(speed: float) -> void:
+	sleeping = false
+	if not laid_down:
+		tipping_after_kick = true
+		axis_lock_angular_x = false
+		axis_lock_angular_z = true
+		angular_velocity = Vector3(8.5,0,0)
+	else:
+		angular_velocity.z = -speed/(dimensions.x*.5)
+	apply_central_impulse(Vector3(speed,.25 if laid_down else 1.8,0)*mass)
 
 func is_barrel() -> bool:
 	return kind != Kind.CRATE and kind != Kind.DEBRIS
@@ -77,6 +89,18 @@ func _ready() -> void:
 		add_child(label)
 
 func _physics_process(dt: float) -> void:
+	if tipping_after_kick and not stage.paused and not was_paused:
+		if absf(global_basis.y.z)>.995:
+			tipping_after_kick = false
+			laid_down = true
+			axis_lock_angular_x = true
+			axis_lock_angular_z = false
+			global_basis = Basis(Vector3.RIGHT,signf(global_basis.y.z)*PI*.5)
+			angular_velocity = Vector3(0,0,-linear_velocity.x/(dimensions.x*.5))
+		elif sleeping:
+			tipping_after_kick = false
+			axis_lock_angular_x = true
+			axis_lock_angular_z = false
 	impact_cooldown = maxf(0,impact_cooldown-dt)
 	if not was_paused:
 		impact_speed = linear_velocity.length()

@@ -31,11 +31,12 @@ var export_button: Button
 var import_button: Button
 var close_button: Button
 var status: Label
-enum Section { PLAYER, ZOMBIE, TESTING, PHYSICS, FOG }
-const SECTIONS := ["Игрок","Зомби","Тестирование","Физика","Туман войны"]
-const OVERLAY_SECTIONS := [Section.PLAYER,Section.PLAYER,Section.PLAYER,Section.ZOMBIE,Section.PHYSICS,Section.PLAYER,Section.FOG,Section.PLAYER]
+enum Section { PLAYER, ZOMBIE, TESTING, PHYSICS, FOG, WEAPONS }
+var weapon_tabs: TabContainer
+var SECTIONS := ["Игрок","Зомби","Тестирование","Физика","Туман войны"]
+var OVERLAY_SECTIONS := [Section.PLAYER,Section.PLAYER,Section.PLAYER,Section.ZOMBIE,Section.PHYSICS,Section.PLAYER,Section.FOG,Section.PLAYER]
 const OVERLAY_NAMES := ["Движение","Стрельба и урон","Камера и визуал","Зомби","Физика","Здоровье","Туман войны","Визуал"]
-const PLAYER_OVERLAYS := [0,1,2,5,7]
+var PLAYER_OVERLAYS := [0,1,2,5,7]
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -71,6 +72,10 @@ func _ready() -> void:
 	var sidebar := VBoxContainer.new()
 	sidebar.custom_minimum_size.x = 172
 	body.add_child(sidebar)
+	if lab.has_method("developer_refill"):
+		SECTIONS.append("ОРУЖИЕ")
+		OVERLAY_SECTIONS[1] = Section.WEAPONS
+		PLAYER_OVERLAYS.erase(1)
 	for index in SECTIONS.size():
 		var button := _button(SECTIONS[index],show_section.bind(index))
 		button.toggle_mode = true
@@ -88,14 +93,18 @@ func _ready() -> void:
 	player_tabs = TabContainer.new()
 	player_tabs.set_tab_focus_mode(Control.FOCUS_NONE)
 	pages.add_child(player_tabs)
+	weapon_tabs = TabContainer.new()
+	weapon_tabs.set_tab_focus_mode(Control.FOCUS_NONE)
+	pages.add_child(weapon_tabs)
 	for index in lab._ui_overlays().size():
 		var overlay: CoreMovementOverlay = lab._ui_overlays()[index]
-		if OVERLAY_SECTIONS[index] == Section.PLAYER:
+		if OVERLAY_SECTIONS[index] in [Section.PLAYER,Section.WEAPONS]:
 			# The container owns tab visibility; the original panels retain their
 			# own visibility and input gating inside stable page wrappers.
 			var page := MarginContainer.new()
 			page.name = OVERLAY_NAMES[index]
-			player_tabs.add_child(page)
+			var host := weapon_tabs if OVERLAY_SECTIONS[index]==Section.WEAPONS else player_tabs
+			host.add_child(page)
 			overlay.panel.reparent(page)
 			# Reserve one row for Player navigation. The existing parameter
 			# lists remain scrollable and all profile actions stay on screen.
@@ -104,6 +113,7 @@ func _ready() -> void:
 			overlay.panel.reparent(pages)
 		overlay.panel.hide()
 		overlay.toggle_requested.connect(toggle_overlay.bind(index))
+	weapon_tabs.tab_changed.connect(func(_index): _refresh_pages())
 	player_tabs.tab_changed.connect(_player_tab_changed)
 	tools_scroll = ScrollContainer.new()
 	tools_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -244,13 +254,14 @@ func set_enabled(value: bool) -> void:
 	_apply_debug()
 func toggle() -> void: set_enabled(not enabled)
 func toggle_overlay(index: int) -> void:
-	if enabled and current_section == OVERLAY_SECTIONS[index] and (current_section != Section.PLAYER or current_player_tab == PLAYER_OVERLAYS.find(index)):
+	if enabled and current_section == OVERLAY_SECTIONS[index] and (current_section != Section.PLAYER or current_player_tab == PLAYER_OVERLAYS.find(index)) and (current_section != Section.WEAPONS or weapon_tabs.current_tab==0):
 		set_enabled(false)
 	else:
 		show_overlay(index)
 		if not enabled: set_enabled(true)
 func show_overlay(index: int) -> void:
 	_prepare_action()
+	if OVERLAY_SECTIONS[index] == Section.WEAPONS: weapon_tabs.current_tab = 0
 	if OVERLAY_SECTIONS[index] == Section.PLAYER:
 		current_player_tab = PLAYER_OVERLAYS.find(index)
 		player_tabs.set_current_tab(current_player_tab)
@@ -270,10 +281,12 @@ func show_section(index: int) -> void:
 	current_section = clampi(index,0,SECTIONS.size()-1)
 	_refresh_pages()
 func _refresh_pages() -> void:
+	weapon_tabs.visible = enabled and current_section == Section.WEAPONS
 	player_tabs.visible = enabled and current_section == Section.PLAYER
 	for i in lab._ui_overlays().size():
 		var overlay: CoreMovementOverlay = lab._ui_overlays()[i]
 		overlay.visible = enabled and OVERLAY_SECTIONS[i] == current_section
+		if current_section == Section.WEAPONS: overlay.visible = overlay.visible and weapon_tabs.current_tab==0
 		if current_section == Section.PLAYER: overlay.visible = overlay.visible and current_player_tab < PLAYER_OVERLAYS.size() and i == PLAYER_OVERLAYS[current_player_tab]
 		overlay.panel.visible = overlay.visible
 		if overlay.visible: overlay._sync()
@@ -343,6 +356,7 @@ func save_all() -> void:
 			overlay.saved_values = overlay.settings.as_dictionary()
 			overlay._flash("Профиль раздела сохранён.")
 		else: failures.append(OVERLAY_NAMES[i])
+	if lab.has_method("extra_profiles"): failures.append_array(lab.extra_profiles(true))
 	status.text = "Все профили сохранены для следующих запусков." if failures.is_empty() else "Не удалось сохранить: "+", ".join(failures)
 func load_all() -> void:
 	_prepare_action()
@@ -366,6 +380,11 @@ func load_all() -> void:
 		overlay._sync()
 		overlay.settings_changed.emit()
 	lab._update_camera(true)
+	if lab.has_method("extra_profiles"):
+		var failures:Array = lab.extra_profiles(false)
+		if not failures.is_empty():
+			status.text="Ошибка загрузки: "+", ".join(failures)
+			return
 	status.text = "Загружено профилей: %d из %d. Разделы без файла сохранены без изменений." % [loaded,lab._overlays().size()]
 func reset_all() -> void:
 	_prepare_action()

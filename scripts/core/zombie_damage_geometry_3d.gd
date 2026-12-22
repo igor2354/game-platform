@@ -11,9 +11,12 @@ const CHILDREN := {
 	"thigh_R": ["shin_R", "foot_R"], "shin_R": ["foot_R"],
 }
 const SECTION_DIR := "res://resources/core/zombie_3d/damage_sections/"
-static var cached_meshes: Dictionary = {}
-static var source_triangle_count := 0
-static var section_triangle_count := 0
+static var variants := {}
+var boundaries := {}
+var samples := {}
+var cached_meshes: Dictionary = {}
+var source_triangle_count := 0
+var section_triangle_count := 0
 
 var skeleton: Skeleton3D
 var source: MeshInstance3D
@@ -24,13 +27,104 @@ var severed: Dictionary = {}
 var fragment_impulse := 1.1
 var stumps := {}
 var wound_count := 0
+var head_limit := 4
+var liners := {}
+static var tissue_material: ShaderMaterial
+
+static func tissue() -> ShaderMaterial:
+	if not tissue_material:
+		tissue_material=ShaderMaterial.new()
+		var shader := Shader.new()
+		shader.code="""shader_type spatial;
+render_mode cull_disabled;
+varying vec3 local;
+void vertex(){ local=VERTEX; }
+float hash(vec2 v){
+ vec3 p=fract(vec3(v.xyx)*vec3(.1031,.1030,.0973));
+ p+=dot(p,p.yzx+33.33);
+ return fract((p.x+p.y)*p.z);
+}
+float noise2(vec2 uv){
+ vec2 i=floor(uv);
+ vec2 f=fract(uv);
+ f=f*f*(3.0-2.0*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+}
+void fragment(){
+ vec2 uv=vec2(local.x+.62*local.z,local.y-.75*local.z)*98.0;
+ float coarse=noise2(uv*.72);
+ float grain=noise2(uv*2.35+coarse);
+ float fiber=smoothstep(.70,.96,grain)*smoothstep(.38,.83,coarse);
+ ALBEDO=mix(vec3(.029,.001,.002),vec3(.24,.016,.011),grain*.36+coarse*.64)+fiber*vec3(.25,.114,.072);
+ ROUGHNESS=.39+grain*.29;
+ if(!FRONT_FACING){NORMAL=-NORMAL;}
+}"""
+		tissue_material.shader=shader
+	return tissue_material
+
+var physical_rig:Node
+var snapshot:Array[Transform3D]=[]
+
+# Skeleton modifiers restore the animation after rendering. Only reconstruct the
+# constrained world pose when a shot actually needs it.
+func snapshot_pose() -> void:
+	snapshot.clear()
+	if not is_instance_valid(physical_rig) or not physical_rig.active: return
+	if physical_rig.physical_pose.size()!=skeleton.get_bone_count(): return
+	for i in skeleton.get_bone_count():
+		var parent:=skeleton.get_bone_parent(i)
+		var local:Transform3D=physical_rig.physical_pose[i]
+		snapshot.append(snapshot[parent]*local if parent>=0 else local)
+
+func damage_pose(index:int) -> Transform3D:
+	if not snapshot.is_empty() and physical_rig.active: return snapshot[index]
+	return skeleton.get_bone_global_pose(index)
 
 func prepare(rig: Skeleton3D, original: MeshInstance3D) -> bool:
 	skeleton = rig
 	source = original
-	if cached_meshes.is_empty(): _load_sections()
+	var mesh_key := source.mesh.resource_path
+	if variants.has(mesh_key):
+		var saved:Array = variants[mesh_key]
+		cached_meshes = saved[0]
+		boundaries = saved[1]
+		samples = saved[2]
+		source_triangle_count = saved[3]
+		section_triangle_count = saved[4]
+	elif source.mesh.has_meta("sections"):
+		cached_meshes = source.mesh.get_meta("sections")
+		source_triangle_count = source.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size()/3
+		section_triangle_count = 0
+		for piece in cached_meshes.values(): section_triangle_count += piece.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size()/3
+		if section_triangle_count!=source_triangle_count: return false
+	elif not mesh_key.contains("/looks/"): _load_sections()
 	if cached_meshes.is_empty(): _partition()
 	if cached_meshes.is_empty(): return false
+	if boundaries.is_empty():
+		for part in cached_meshes:
+			var arrays: Array = cached_meshes[part].surface_get_arrays(0)
+			var keys := _vertex_keys(arrays[Mesh.ARRAY_VERTEX])
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var edges := {}
+			for f in range(0,indices.size(),3):
+				for side in 3:
+					var a := indices[f+side]
+					var b := indices[f+(side+1)%3]
+					if keys[a]==keys[b]: continue
+					var key := _edge(keys[a],keys[b])
+					if not edges.erase(key): edges[key] = [keys[a],keys[b],a,b]
+			boundaries[part] = edges
+			# Only pose the cut rim and a sparse set of collider samples on the CPU.
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var selected := {}
+			for edge in edges.values():
+				selected[edge[2]] = true
+				selected[edge[3]] = true
+			for i in range(0,vertices.size(),maxi(1,vertices.size()/96)): selected[i] = true
+			samples[part] = [vertices,arrays[Mesh.ARRAY_WEIGHTS],arrays[Mesh.ARRAY_BONES],selected.keys()]
+	if cached_meshes.has("head") and not cached_meshes.head.has_meta("cuts"):
+		prepare_cuts()
+	variants[mesh_key] = [cached_meshes,boundaries,samples,source_triangle_count,section_triangle_count]
 	var animated_bounds := source.get_aabb().grow(.9)
 	source.custom_aabb = animated_bounds
 	for group in GROUPS:
@@ -123,7 +217,7 @@ func _partition() -> void:
 				mapping[old] = dst[Mesh.ARRAY_VERTEX].size()
 				dst[Mesh.ARRAY_VERTEX].append(src[Mesh.ARRAY_VERTEX][old])
 				dst[Mesh.ARRAY_NORMAL].append(src[Mesh.ARRAY_NORMAL][old])
-				dst[Mesh.ARRAY_COLOR].append(src[Mesh.ARRAY_COLOR][old])
+				dst[Mesh.ARRAY_COLOR].append(src[Mesh.ARRAY_COLOR][old] if src[Mesh.ARRAY_COLOR]!=null else Color.WHITE)
 				dst[Mesh.ARRAY_TEX_UV].append(src[Mesh.ARRAY_TEX_UV][old])
 				for channel in 4:
 					dst[Mesh.ARRAY_TANGENT].append(src[Mesh.ARRAY_TANGENT][old * 4 + channel])
@@ -145,6 +239,8 @@ func reset() -> void:
 	detached.clear()
 	activated = false
 	wound_count = 0
+	head_limit=4
+	liners.clear()
 	severed.clear()
 	for stump in stumps.values():
 		if is_instance_valid(stump): stump.queue_free()
@@ -163,83 +259,92 @@ func _activate_sections() -> void:
 
 func sever(group: String, direction: Vector3) -> RigidBody3D:
 	if not sections.has(group) or severed.has(group): return null
+	snapshot_pose()
 	_activate_sections()
 	var selected: Array[String] = [group]
 	for child in CHILDREN.get(group, []): selected.append(child)
 	var baked := []
-	var bounds := AABB()
-	var has_bounds := false
+
 	var skin_transforms: Array[Transform3D] = []
 	for bind in source.skin.get_bind_count():
 		var bone := skeleton.find_bone(source.skin.get_bind_name(bind))
-		skin_transforms.append((skeleton.get_bone_global_pose(bone) * source.skin.get_bind_pose(bind)) if bone >= 0 else Transform3D.IDENTITY)
+		skin_transforms.append((damage_pose(bone) * source.skin.get_bind_pose(bind)) if bone >= 0 else Transform3D.IDENTITY)
 	for part in selected:
 		if not sections.has(part) or severed.has(part): continue
-		var arrays: Array = sections[part].mesh.surface_get_arrays(0)
-		var positions := PackedVector3Array()
-		var normals := PackedVector3Array()
-		for vertex in arrays[Mesh.ARRAY_VERTEX].size():
+		var sample: Array = samples[part]
+		var vertices: PackedVector3Array = sample[0]
+		var weights: PackedFloat32Array = sample[1]
+		var bones: PackedInt32Array = sample[2]
+		var positions := {}
+		for vertex in sample[3]:
 			var position := Vector3.ZERO
-			var normal := Vector3.ZERO
 			for influence in 4:
-				var index: int = vertex * 4 + influence
-				var weight: float = arrays[Mesh.ARRAY_WEIGHTS][index]
-				if weight <= 0.0: continue
-				var transform: Transform3D = skin_transforms[arrays[Mesh.ARRAY_BONES][index]]
-				position += (transform * arrays[Mesh.ARRAY_VERTEX][vertex]) * weight
-				normal += (transform.basis * arrays[Mesh.ARRAY_NORMAL][vertex]) * weight
-			var world := skeleton.to_global(position)
-			positions.append(world)
-			normals.append((skeleton.global_basis * normal).normalized())
-			if not has_bounds:
-				bounds = AABB(world, Vector3.ZERO)
-				has_bounds = true
-			else: bounds = bounds.expand(world)
-		baked.append({"part": part, "arrays": arrays, "positions": positions, "normals": normals})
+				var index: int = vertex*4+influence
+				if weights[index]>0: position += (skin_transforms[bones[index]]*vertices[vertex])*weights[index]
+			positions[vertex] = skeleton.to_global(position)
+		baked.append({"part":part,"positions":positions})
 	if baked.is_empty(): return null
-	var body := RigidBody3D.new()
-	body.name = "Detached_" + group
-	body.mass = maxf(.3, float(baked.size()) * 1.2)
-	body.linear_damp = .45
-	body.angular_damp = 1.2
-	body.collision_layer = 16
-	body.collision_mask = 1 | 8 | 16
 	var scene_root: Node = self
-	while scene_root.get_parent() != null and not "combat" in scene_root:
-		scene_root = scene_root.get_parent()
-	scene_root.add_child(body)
-	body.global_position = bounds.get_center()
-	body.add_to_group("anatomical_fragments_3d")
+	while scene_root.get_parent() != null and not "combat" in scene_root: scene_root = scene_root.get_parent()
+	var previous: RigidBody3D
+	var first: RigidBody3D
 	for data in baked:
-		var original: Array = data.arrays
-		var result := []
-		result.resize(Mesh.ARRAY_MAX)
-		var local := PackedVector3Array()
-		for world in data.positions: local.append(world - body.global_position)
-		result[Mesh.ARRAY_VERTEX] = local
-		result[Mesh.ARRAY_NORMAL] = data.normals
-		result[Mesh.ARRAY_COLOR] = original[Mesh.ARRAY_COLOR]
-		result[Mesh.ARRAY_TEX_UV] = original[Mesh.ARRAY_TEX_UV]
-		result[Mesh.ARRAY_INDEX] = original[Mesh.ARRAY_INDEX]
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, result)
-		mesh.surface_set_material(0, sections[data.part].mesh.surface_get_material(0))
+		var body := RigidBody3D.new()
+		body.name = "Detached_" + data.part
+		body.mass = 1.2
+		body.linear_damp = .45
+		body.angular_damp = 1.2
+		body.collision_layer = 16
+		body.collision_mask = 1 | 8
+		body.continuous_cd = true
+		var bounds := AABB(data.positions[0],Vector3.ZERO)
+		for point in data.positions.values(): bounds = bounds.expand(point)
+		scene_root.add_child(body)
+		body.global_position = bounds.get_center()
+		body.add_to_group("anatomical_fragments_3d")
+		detached.append(body)
+		if not first: first = body
+		else: body.set_meta("detached_fragment",true)
+		# Freeze the current skin palette under this rigid body. Reuse the GPU mesh
+		# (including existing wounds) without reading back or uploading triangles.
+		var frozen := Skeleton3D.new()
+		for i in skeleton.get_bone_count():
+			frozen.add_bone(skeleton.get_bone_name(i))
+			frozen.set_bone_pose(i,damage_pose(i))
+		body.add_child(frozen)
+		frozen.global_transform = skeleton.global_transform
 		var fragment := MeshInstance3D.new()
-		fragment.mesh = mesh
-		body.add_child(fragment)
+		fragment.mesh = sections[data.part].mesh
+		fragment.skin = source.skin
+		fragment.skeleton = NodePath("..")
+		fragment.custom_aabb = source.custom_aabb
+		frozen.add_child(fragment)
 		sections[data.part].hide()
 		severed[data.part] = true
-	_close_cut(group,baked,body)
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = bounds.size.max(Vector3(.08, .08, .08))
-	collision.shape = shape
-	body.add_child(collision)
-	body.linear_velocity = direction.normalized() * fragment_impulse
-	detached.append(body)
-	return body
+		var collision := CollisionShape3D.new()
+		var shape := CapsuleShape3D.new()
+		var axis := bounds.size.max_axis_index()
+		shape.radius = clampf(bounds.size[bounds.size.min_axis_index()]*.43,.032,.105)
+		shape.height = maxf(shape.radius*2,bounds.size[axis]*.94)
+		collision.shape = shape
+		if axis==0: collision.rotation.z = PI*.5
+		if axis==2: collision.rotation.x = PI*.5
+		body.add_child(collision)
+		body.linear_velocity = direction.normalized()*fragment_impulse
+		body.angular_velocity = Vector3(.35,.25,2.4 if direction.x<0 else -2.4)
+		if previous:
+			var joint := PinJoint3D.new()
+			body.add_child(joint)
+			joint.global_position = skeleton.to_global(damage_pose(skeleton.find_bone(data.part)).origin)
+			joint.node_a = joint.get_path_to(previous)
+			joint.node_b = joint.get_path_to(body)
+		previous = body
+	_close_cut(group,baked,first)
+	return first
 
-func wound(part: String,point: Vector3,direction: Vector3,radius: float,exit_side: bool) -> bool:
+func wound(part: String,point: Vector3,direction: Vector3,radius: float,exit_side: bool,exit_distance := 0.0) -> bool:
+	snapshot_pose()
+	if part=="head" and head_band(point)>=head_limit: return false
 	if wound_count>=12 or not sections.has(part) or severed.has(part): return false
 	var mesh: ArrayMesh = sections[part].mesh
 	var arrays := mesh.surface_get_arrays(0)
@@ -251,13 +356,40 @@ func wound(part: String,point: Vector3,direction: Vector3,radius: float,exit_sid
 	var skin: Array[Transform3D] = []
 	for bind in source.skin.get_bind_count():
 		var bone := skeleton.find_bone(source.skin.get_bind_name(bind))
-		skin.append(skeleton.global_transform*skeleton.get_bone_global_pose(bone)*source.skin.get_bind_pose(bind) if bone>=0 else skeleton.global_transform)
+		skin.append(skeleton.global_transform*damage_pose(bone)*source.skin.get_bind_pose(bind) if bone>=0 else skeleton.global_transform)
 	var posed := PackedVector3Array()
 	posed.resize(vertices.size())
 	for i in vertices.size():
 		for channel in 4:
 			var index := i*4+channel
 			if weights[index]>.0001: posed[i] += (skin[bones[index]]*vertices[i])*weights[index]
+	# Entry and exit share a single skin snapshot and a single mesh upload.
+	var count := 0
+	var removed := PackedInt32Array()
+	var kept := cut_faces(posed,indices,point,direction,radius,exit_side,removed)
+	if kept.size()!=indices.size(): count += 1
+	if exit_distance>0 and not exit_side and wound_count+count<12:
+		var second := cut_faces(posed,kept,point+direction*exit_distance,direction,radius*1.3,true,removed)
+		if second.size()!=kept.size(): count += 1
+		kept = second
+	if count==0: return false
+	var damaged := ArrayMesh.new()
+	arrays[Mesh.ARRAY_INDEX] = kept
+	damaged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	damaged.surface_set_material(0,mesh.surface_get_material(0))
+	# Keep precisely the missing triangles, with their original skin weights.
+	var fill:PackedInt32Array=liners.get(part,PackedInt32Array())
+	fill.append_array(removed)
+	liners[part]=fill
+	add_lining(damaged,arrays,fill)
+	if part=="head" and head_limit<4: copy_cap(mesh,damaged)
+	_activate_sections()
+	sections[part].mesh = damaged
+	wound_count += count
+	return true
+
+func cut_faces(posed:PackedVector3Array,indices:PackedInt32Array,point:Vector3,direction:Vector3,radius:float,exit_side:bool,removed:PackedInt32Array) -> PackedInt32Array:
+	var mark:=removed.size()
 	var axis := -direction if exit_side else direction
 	var origin := point-axis*.36
 	var target := point+axis*.36
@@ -271,7 +403,7 @@ func wound(part: String,point: Vector3,direction: Vector3,radius: float,exit_sid
 			depth = origin.distance_squared_to(at)
 			surface = at
 			hit_face = f
-	if hit_face<0: return false
+	if hit_face<0: return indices
 	var kept := PackedInt32Array()
 	for f in range(0,indices.size(),3):
 		var a := posed[indices[f]]
@@ -279,17 +411,190 @@ func wound(part: String,point: Vector3,direction: Vector3,radius: float,exit_sid
 		var c := posed[indices[f+2]]
 		var near := ((a+b+c)/3.0).distance_to(surface)<radius and maxf(a.distance_to(b),maxf(a.distance_to(c),b.distance_to(c)))<.13
 		var direct := f==hit_face and maxf(a.distance_to(b),maxf(a.distance_to(c),b.distance_to(c)))<.095
-		if direct or near: continue
-		for k in 3: kept.append(indices[f+k])
-	if kept.size()==indices.size() or kept.size()<9: return false
-	var damaged := ArrayMesh.new()
-	arrays[Mesh.ARRAY_INDEX] = kept
-	damaged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	damaged.surface_set_material(0,mesh.surface_get_material(0))
+		if direct or near:
+			removed.append(indices[f])
+			removed.append(indices[f+1])
+			removed.append(indices[f+2])
+			continue
+		kept.append(indices[f])
+		kept.append(indices[f+1])
+		kept.append(indices[f+2])
+	if kept.size()<9:
+		removed.resize(mark)
+		return indices
+	return kept
+
+func add_lining(mesh:ArrayMesh,arrays:Array,fill:PackedInt32Array) -> void:
+	if fill.is_empty(): return
+	var compact:=[]
+	compact.resize(Mesh.ARRAY_MAX)
+	var points:=PackedVector3Array()
+	var normals:=PackedVector3Array()
+	var bones:=PackedInt32Array()
+	var weights:=PackedFloat32Array()
+	for i in fill:
+		points.append(arrays[Mesh.ARRAY_VERTEX][i])
+		normals.append(arrays[Mesh.ARRAY_NORMAL][i])
+		for j in 4:
+			bones.append(arrays[Mesh.ARRAY_BONES][i*4+j])
+			weights.append(arrays[Mesh.ARRAY_WEIGHTS][i*4+j])
+	compact[Mesh.ARRAY_VERTEX]=points
+	compact[Mesh.ARRAY_NORMAL]=normals
+	compact[Mesh.ARRAY_BONES]=bones
+	compact[Mesh.ARRAY_WEIGHTS]=weights
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,compact)
+	mesh.surface_set_material(mesh.get_surface_count()-1,tissue())
+
+const CUTS := [0.0,.026,.097,.145]
+
+func band_height(band:int) -> float:
+	var top:float=cached_meshes.head.get_aabb().end.y-skeleton.get_bone_global_rest(skeleton.find_bone("head")).origin.y
+	return CUTS[band]*clampf(top/.22,.6,1.05)
+
+func head_band(point:Vector3) -> int:
+	if not point.is_finite(): return 0
+	snapshot_pose()
+	var pose:=skeleton.global_transform*damage_pose(skeleton.find_bone("head"))
+	var height:float=(pose.affine_inverse()*point).y
+	for band in [3,2,1]:
+		if height>=band_height(band): return band
+	return 0
+
+func copy_cap(from:ArrayMesh,to:ArrayMesh) -> void:
+	if from.has_meta("rim"):
+		add_cap(to,from.get_meta("rim"))
+
+func add_cap(mesh:ArrayMesh,rim:Array) -> void:
+	mesh.set_meta("rim",rim)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,rim)
+	mesh.surface_set_material(mesh.get_surface_count()-1,tissue())
+
+func partition_faces(vertices:PackedVector3Array,indices:PackedInt32Array,y:float,edges:Dictionary) -> Array:
+	var lower:=PackedInt32Array()
+	var upper:=PackedInt32Array()
+	for i in range(0,indices.size(),3):
+		var a:=vertices[indices[i]]
+		var b:=vertices[indices[i+1]]
+		var c:=vertices[indices[i+2]]
+		var above:bool=(a.y+b.y+c.y)>3*y
+		var dst:=upper if above else lower
+		dst.append(indices[i])
+		dst.append(indices[i+1])
+		dst.append(indices[i+2])
+		if above or maxf(a.y,maxf(b.y,c.y))<y-.035: continue
+		for j in 3:
+			var u:=indices[i+j]
+			var v:=indices[i+(j+1)%3]
+			var key:=Vector2i(mini(u,v),maxi(u,v))
+			if not edges.erase(key): edges[key]=true
+	return [lower,upper]
+
+func prepare_cuts() -> void:
+	# Shared index lists and cap geometry, once per source mesh, never per actor.
+	var arrays:Array=cached_meshes.head.surface_get_arrays(0)
+	var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var remaining:PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+	var cuts:=[{}, {}, {}, {}]
+	var rest:=skeleton.get_bone_global_rest(skeleton.find_bone("head"))
+	for band in [3,2,1]:
+		var y:float=rest.origin.y+band_height(band)
+		var edges:={}
+		var halves:=partition_faces(vertices,remaining,y,edges)
+		cuts[band]={"indices":halves[1],"rim":make_rim(vertices,edges,y)}
+		remaining=halves[0]
+	cuts[0]={"indices":remaining}
+	cached_meshes.head.set_meta("cuts",cuts)
+
+func split_head(band:int,direction:Vector3,impulse:float) -> bool:
+	if band<=0 or band>=head_limit or severed.has("head") or not sections.has("head"): return false
+	var index:=skeleton.find_bone("head")
+	var rest:=skeleton.get_bone_global_rest(index)
+	var pose:=skeleton.global_transform*damage_pose(index)*rest.affine_inverse()
+	var y:float=rest.origin.y+band_height(band)
+	var original:ArrayMesh=sections.head.mesh
+	var cuts:Array=cached_meshes.head.get_meta("cuts")
+	var arrays:Array=original.surface_get_arrays(0)
+	var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var halves:=[PackedInt32Array(),PackedInt32Array()]
+	if liners.get("head",PackedInt32Array()).is_empty():
+		for i in head_limit: halves[int(i>=band)].append_array(cuts[i].indices)
+	else:
+		halves=partition_faces(vertices,arrays[Mesh.ARRAY_INDEX],y,{})
+	if halves[0].is_empty() or halves[1].is_empty(): return false
+	var fill:=partition_faces(vertices,liners.get("head",PackedInt32Array()),y,{})
+	var rim:Array=cuts[band].rim
+	if rim.is_empty(): return false
+	var center:Vector3=cached_meshes.head.get_aabb().get_center()
+	center.y=y
+	var pieces:=build_head_parts(arrays,halves,fill,rim,original)
+	liners.head=fill[0]
+	head_limit=band
 	_activate_sections()
-	sections[part].mesh = damaged
-	wound_count += 1
+	sections.head.mesh=pieces[0]
+	spawn_piece(pieces[1],pose,center,direction,impulse)
 	return true
+
+func make_rim(vertices:PackedVector3Array,edges:Dictionary,y:float) -> Array:
+	var rim:=[]
+	rim.resize(Mesh.ARRAY_MAX)
+	var points:=PackedVector3Array()
+	var normals:=PackedVector3Array()
+	var bones:=PackedInt32Array()
+	var weights:=PackedFloat32Array()
+	var bind:=0
+	for i in source.skin.get_bind_count():
+		if source.skin.get_bind_name(i)=="head": bind=i
+	var center:Vector3=cached_meshes.head.get_aabb().get_center()
+	center.y=y
+	for edge in edges:
+		if absf(vertices[edge.x].y-y)>.03 or absf(vertices[edge.y].y-y)>.03: continue
+		for p in [vertices[edge.x],vertices[edge.y],center]:
+			points.append(p)
+			normals.append(Vector3.UP)
+			bones.append_array(PackedInt32Array([bind,0,0,0]))
+			weights.append_array(PackedFloat32Array([1,0,0,0]))
+	if points.is_empty(): return []
+	rim[Mesh.ARRAY_VERTEX]=points
+	rim[Mesh.ARRAY_NORMAL]=normals
+	rim[Mesh.ARRAY_BONES]=bones
+	rim[Mesh.ARRAY_WEIGHTS]=weights
+	return rim
+
+func build_head_parts(arrays:Array,halves:Array,fill:Array,rim:Array,original:ArrayMesh) -> Array:
+	var pieces:=[ArrayMesh.new(),ArrayMesh.new()]
+	for side in 2:
+		arrays[Mesh.ARRAY_INDEX]=halves[side]
+		pieces[side].add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		pieces[side].surface_set_material(0,original.surface_get_material(0))
+		add_lining(pieces[side],arrays,fill[side])
+		add_cap(pieces[side],rim)
+	copy_cap(original,pieces[1])
+	return pieces
+
+func spawn_piece(mesh:ArrayMesh,pose:Transform3D,center:Vector3,direction:Vector3,impulse:float) -> void:
+	var body:=RigidBody3D.new()
+	body.collision_layer=16
+	body.collision_mask=1|8
+	body.mass=.48
+	body.angular_damp=3
+	body.linear_damp=.8
+	body.set_meta("detached_fragment",true)
+	var stage:Node=skeleton
+	while stage.get_parent() and not "combat" in stage: stage=stage.get_parent()
+	stage.add_child(body)
+	detached.append(body)
+	body.global_position=pose*(center+Vector3.UP*.034)
+	var piece:=MeshInstance3D.new()
+	piece.mesh=mesh
+	body.add_child(piece)
+	piece.global_transform=pose
+	var collision:=CollisionShape3D.new()
+	var box:=BoxShape3D.new()
+	box.size=Vector3(.14,.07,.16)
+	collision.shape=box
+	body.add_child(collision)
+	body.linear_velocity=direction.normalized()*impulse
+	body.angular_velocity=Vector3(.5,1.3,signf(direction.x)*3)
 
 func _close_cut(group: String,baked: Array,fragment: RigidBody3D) -> void:
 	var parent: String = _retained_parent(group)
@@ -301,29 +606,16 @@ func _close_cut(group: String,baked: Array,fragment: RigidBody3D) -> void:
 	var world_positions := {}
 	var edges := {}
 	for data in baked:
-		var vertices: PackedVector3Array = data.arrays[Mesh.ARRAY_VERTEX]
-		var indices: PackedInt32Array = data.arrays[Mesh.ARRAY_INDEX]
-		var keys := _vertex_keys(vertices)
-		for face in range(0,indices.size(),3):
-			for side in 3:
-				var a: int = indices[face+side]
-				var b: int = indices[face+(side+1)%3]
-				if keys[a]==keys[b]: continue
-				var edge := _edge(keys[a],keys[b])
-				if edges.has(edge): edges.erase(edge)
-				else: edges[edge] = [keys[a],keys[b]]
-				world_positions[keys[a]] = data.positions[a]
-				world_positions[keys[b]] = data.positions[b]
+		for key in boundaries[data.part]:
+			var edge: Array = boundaries[data.part][key]
+			if not edges.erase(key): edges[key] = edge
+			world_positions[edge[0]] = data.positions[edge[2]]
+			world_positions[edge[1]] = data.positions[edge[3]]
 	var matched := {}
 	for part in sections:
 		if severed.has(part): continue
-		var arrays: Array = sections[part].mesh.surface_get_arrays(0)
-		var keys := _vertex_keys(arrays[Mesh.ARRAY_VERTEX])
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		for face in range(0,indices.size(),3):
-			for side in 3:
-				var edge := _edge(keys[indices[face+side]],keys[indices[face+(side+1)%3]])
-				if edges.has(edge): matched[edge] = edges[edge]
+		for edge in boundaries[part]:
+			if edges.has(edge): matched[edge] = edges[edge]
 	var fragment_mesh := SurfaceTool.new()
 	var stump_mesh := SurfaceTool.new()
 	fragment_mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -333,17 +625,25 @@ func _close_cut(group: String,baked: Array,fragment: RigidBody3D) -> void:
 	var attachment := BoneAttachment3D.new()
 	attachment.bone_idx = bone
 	skeleton.add_child(attachment)
-	attachment.transform = skeleton.get_bone_global_pose(bone)
+	attachment.transform = damage_pose(bone)
 	var total := 0
-	while not matched.is_empty():
-		var first: String = matched.keys()[0]
+	# Index edges once. Walking the contour previously copied and scanned
+	# all remaining edges for every vertex.
+	var incident := {}
+	for key in matched:
+		for endpoint in [matched[key][0],matched[key][1]]:
+			if not incident.has(endpoint): incident[endpoint] = []
+			incident[endpoint].append(key)
+	for first in matched.keys():
+		if not matched.has(first): continue
 		var pair: Array = matched[first]
 		matched.erase(first)
 		var loop: Array[String] = [pair[0],pair[1]]
 		var found := true
 		while found and loop[0]!=loop[-1]:
 			found = false
-			for key in matched.keys():
+			for key in incident[loop[-1]]:
+				if not matched.has(key): continue
 				var ids: Array = matched[key]
 				if ids[0]!=loop[-1] and ids[1]!=loop[-1]: continue
 				loop.append(ids[1] if ids[0]==loop[-1] else ids[0])
@@ -356,12 +656,23 @@ func _close_cut(group: String,baked: Array,fragment: RigidBody3D) -> void:
 		for key in loop: contour.append(world_positions[key])
 		total += _triangulate_cap(contour,attachment,fragment,stump_mesh,fragment_mesh)
 	if total==0:
-		attachment.queue_free()
+		# Open seams or clothing can prevent a closed polygon.
+		var center:=skeleton.to_global(damage_pose(skeleton.find_bone(group)).origin)
+		var radius:=.093 if group=="head" or group.begins_with("thigh") else .059
+		for node in [attachment,fragment]:
+			var plug:=MeshInstance3D.new()
+			var shape:=SphereMesh.new()
+			shape.radial_segments=10
+			shape.rings=5
+			shape.radius=radius
+			shape.height=radius*2
+			plug.mesh=shape
+			plug.material_override=tissue()
+			node.add_child(plug)
+			plug.global_position=center
+		stumps[group]=attachment
 		return
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("553029")
-	material.roughness = .92
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var material := tissue()
 	for item in [[attachment,stump_mesh],[fragment,fragment_mesh]]:
 		var visual := MeshInstance3D.new()
 		visual.mesh = item[1].commit()

@@ -2,7 +2,20 @@ class_name CoreShootingSettings
 extends Resource
 
 const SAVE_PATH := "user://core_shooting.cfg"
+@export var explosive_ammo := false
+@export var tissue_multiplier := 1.0
 const SWITCHES := [
+	["explosive_ammo","Разрывной боеприпас","Оружие","Усиливает локальное разрушение ткани без урона соседним частям тела."],
+	["vertical_turn_3d","3D · разворот корпуса при вертикальном прицеле","Оружие","Разворачивать героя лицом или спиной к камере при крутом угле."],
+	["wear_enabled","Износ оружия","Оружие","Учитывает выстрелы и темп. Отключение сохраняет прочность."],
+	["quality_enabled","Качество оружия","Оружие","Урон и износ по состоянию оружия."],
+	["jams_enabled","Клины","Оружие","Устранить коротким нажатием перезарядки."],
+	["discard_mag","Быстрый сброс","Оружие","Дважды нажмите перезарядку. Остаток можно подобрать."],
+	["focus_spread_3d","Сосредоточенный разброс","Разброс 3D","Сужать отклонение при наведении на видимую часть тела."],
+	["burst_rise_3d","Накопление увода очереди","Отдача","Сохранять увод до конца очереди или ручной компенсации."],
+	["room_audio_enabled","Акустика окружения","Звук","Отражения звука от перекрытий и стен."],
+	["player_steps_enabled","Шаги Софии","Звук","Шаги и приземления в 3D."],
+	["player_breath_enabled","Дыхание Софии","Звук","Частота дыхания меняется при нагрузке."],
 	["spread_3d_enabled", "Пространственный разброс 3D", "Разброс 3D", "Добавляет отклонение пули по глубине; выключение возвращает прежнюю баллистику."],
 	["spread_depth_enabled", "Разброс по глубине", "Разброс 3D", "При выключении сохраняет параметры глубины."],
 	["spread_cone_debug_3d", "Показывать пространственный конус и статистику", "Разброс 3D", "Проекция конуса с контрольным сечением по глубине."],
@@ -18,6 +31,8 @@ const SWITCHES := [
 	["rifle_flash_enabled", "Вспышка СВТ V2", "Вспышка", "Свой лист, все9 рисунков. Порядок стадий сохраняется, вариант каждой стадии случаен. Выключение не стирает параметры."],
 	["pistol_flash_enabled", "Вспышка 1911 V2", "Вспышка", "Свой лист, все9 рисунков. Порядок стадий сохраняется, вариант каждой стадии случаен. Выключение не стирает параметры."],
 	["assault_flash_enabled", "Вспышка STG-44 V2", "Вспышка", "Все9 рисунков листа штурмовой винтовки. Стадии идут по порядку; на каждую стадию выбирается один из3 вариантов. Не влияет на пули. Выключение сохраняет параметры."],
+	["flesh_enabled","Плоть и потроха","Импакт","Выброс фрагментов при тяжёлом повреждении и отделении конечностей."],
+	["impact_pools","Лужи от капель и плоти","Импакт","Следы остаются до выхода с карты или сброса стенда."],
 	["enemy_impact_enabled", "Кровь при попадании", "Импакт", "Направленные капли в точке попадания по живому противнику. Только визуал: без оглушения и изменения урона. Выключение сохраняет параметры."],
 	["ads_spread_enabled", "Разброс очереди в ADS", "Прицел", "В ADS выстрелы накапливают отдельный реальный разброс. Луч и перекрестие показывают тот же угол. Выключение сохраняет параметры; разброс движения независим."],
 	["aim_beam_enabled", "Луч вместо перекрестия", "Прицел", "Два варианта прицела. Выключено — прежнее перекрестие; включено — светлый сектор реального разброса. Видим только игроку."],
@@ -100,6 +115,20 @@ const SWITCHES := [
 @export var assault_flash_size := 1.0
 @export var assault_flash_opacity := 1.0
 @export var enemy_impact_enabled := true
+@export var flesh_enabled := true
+@export var impact_pools := true
+@export var drop_pool_scale := 1.0
+@export var flesh_count := 4.0
+@export var flesh_size := 1.0
+@export var flesh_reach := 1.65
+@export var flesh_spread := 47.0
+@export var flesh_lift := 1.0
+@export var flesh_gravity := 12.0
+@export var flesh_spin := 7.0
+@export var flesh_opacity := 1.0
+@export var flesh_trail := 3.0
+@export var flesh_pool := 0.105
+@export var flesh_slide := 0.025
 @export var enemy_impact_count := 26.0
 @export var enemy_impact_duration := .15
 @export var enemy_impact_size := 1.0
@@ -109,6 +138,29 @@ const SWITCHES := [
 @export var enemy_impact_opacity := .95
 @export var aim_beam_enabled := true
 @export var spread_3d_enabled := true
+@export var vertical_turn_3d := false
+@export var quality_enabled := true
+@export var jams_enabled := true
+@export var discard_mag := true
+@export var jam_multiplier := 1.0
+@export var reload_normal_m1911 := 1.0
+@export var reload_drop_m1911 := 1.0
+@export var reload_normal_mp40 := 1.0
+@export var reload_drop_mp40 := 1.0
+@export var reload_normal_svt := 1.0
+@export var reload_drop_svt := 1.0
+@export var reload_normal_stg44 := 1.0
+@export var reload_drop_stg44 := 1.0
+@export var quick_reload_bonus := 12.0
+@export var reload_double_ms := 280.0
+@export var wear_enabled := true
+@export var wear_per_shot := .0065
+@export var wear_heat_bonus := 50.0
+@export var wear_cooling := 6.0
+@export var grade_power := 1.0
+@export var focus_spread_3d := true
+@export var burst_rise_3d := true
+@export var focus_radius_3d := .75
 @export var spread_depth_enabled := true
 @export var spread_cone_debug_3d := false
 @export var spread_first_shot_3d := .72
@@ -134,6 +186,14 @@ const SWITCHES := [
 @export var recoil_auto_during_fire := true
 @export var hide_cursor_in_game := true
 @export var sound_enabled := true
+@export var player_steps_enabled := true
+@export var room_audio_enabled := true
+@export var room_audio_mix := 1.0
+@export var breathing_rise := 6.5
+@export var breathing_recovery := 5.0
+@export var player_breath_enabled := true
+@export var player_steps_db := -13.0
+@export var player_breath_db := -19.0
 @export var damage_enabled := true
 @export var magazine_enabled := true
 @export var movement_spread_enabled := true
@@ -197,6 +257,18 @@ const PARAMS := [
 	["assault_flash_decay","STG-44 · Затухание",.005,.15,.001,"с","Вспышка"],
 	["assault_flash_size","STG-44 · Размер",.25,3.0,.05,"×","Вспышка"],
 	["assault_flash_opacity","STG-44 · Непрозрачность",.1,1.0,.05,"доля","Вспышка"],
+	["drop_pool_scale","Размер следа капли",.3,3.0,.05,"×","Импакт"],
+	["flesh_count","Кусков за выброс",1,24,1,"шт.","Импакт"],
+	["flesh_size","Размер кусков",0.3,3,0.05,"×","Импакт"],
+	["flesh_reach","Скорость выброса",0.2,6,0.05,"м/с","Импакт"],
+	["flesh_spread","Угол выброса ±",0,90,1,"°","Импакт"],
+	["flesh_lift","Подброс",0,4,0.1,"м/с","Импакт"],
+	["flesh_gravity","Ускорение падения",3,28,0.5,"м/с²","Импакт"],
+	["flesh_spin","Вращение в полёте",0,24,0.5,"рад/с","Импакт"],
+	["flesh_opacity","Непрозрачность плоти",0.1,1,0.05,"доля","Импакт"],
+	["flesh_trail","Капель с куска",0,8,1,"шт.","Импакт"],
+	["flesh_pool","Радиус лужи под куском",0.025,0.32,0.005,"м","Импакт"],
+	["flesh_slide","Скольжение после удара",0,0.1,0.005,"м","Импакт"],
 	["enemy_impact_count","Количество капель",4.0,64.0,1.0,"шт.","Импакт"],
 	["enemy_impact_duration","Время рассеивания",.05,.5,.01,"с","Импакт"],
 	["enemy_impact_size","Размер капель",.3,3.0,.05,"×","Импакт"],
@@ -214,6 +286,7 @@ const PARAMS := [
 	["beam_line_width","Толщина точной линии",.5,4.0,.1,"px экрана","Прицел"],
 	["beam_distance_fade","Затухание вдали",0.0,1.0,.01,"доля","Прицел"],
 	["rounds_per_minute","Темп стрельбы",120.0,1800.0,10.0,"/мин","Оружие"],
+	["tissue_multiplier","Разрушение ткани",.25,3,.05,"×","Оружие"],
 	["bullet_speed","Скорость пули",600.0,4000.0,50.0,"px/с","Оружие"],
 	["damage","Урон",5.0,100.0,5.0,"HP","Оружие"],
 	["magazine_capacity","Вместимость магазина",1.0,150.0,1.0,"патронов","Магазин"],
@@ -268,6 +341,27 @@ const PARAMS := [
 	["camera_shake","Дрожание камеры",0.0,5.0,.01,"px","Отдача"],
 	["camera_return","Возврат камеры",5.0,60.0,.01,"/с","Отдача"],
 	["kill_camera_boost","Усиление при убийстве",0.0,4.0,.01,"×","Отдача"],
+	["player_steps_db","Шаги Софии",-45.0,0.0,1.0,"дБ","Звук"],
+	["room_audio_mix","Отражения",0.0,2.0,.05,"×","Звук"],
+	["breathing_rise","Нарастание дыхания в беге",1.0,20.0,.5,"с","Звук"],
+	["breathing_recovery","Восстановление дыхания",1.0,20.0,.5,"с","Звук"],
+	["jam_multiplier","Вероятность клина",0,5,.05,"×","Оружие"],
+	["reload_normal_m1911","1911 · обычная",.5,2.0,.01,"×","Оружие"],
+	["reload_drop_m1911","1911 · со сбросом",.5,2.0,.01,"×","Оружие"],
+	["reload_normal_mp40","MP-40 · обычная",.5,2.0,.01,"×","Оружие"],
+	["reload_drop_mp40","MP-40 · со сбросом",.5,2.0,.01,"×","Оружие"],
+	["reload_normal_svt","СВТ · обычная",.5,2.0,.01,"×","Оружие"],
+	["reload_drop_svt","СВТ · со сбросом",.5,2.0,.01,"×","Оружие"],
+	["reload_normal_stg44","STG-44 · обычная",.5,2.0,.01,"×","Оружие"],
+	["reload_drop_stg44","STG-44 · со сбросом",.5,2.0,.01,"×","Оружие"],
+	["quick_reload_bonus","Ускорение сброса",0,20,1,"%","Оружие"],
+	["reload_double_ms","Двойное нажатие",150,400,10,"мс","Оружие"],
+	["wear_per_shot","Износ за выстрел",0,1,.0005,"%","Оружие"],
+	["wear_heat_bonus","Надбавка при перегреве",0,300,1,"%","Оружие"],
+	["wear_cooling","Время остывания",1,30,.5,"с","Оружие"],
+	["grade_power","Влияние качества на урон",0,2,.05,"×","Оружие"],
+	["focus_radius_3d","Радиус разброса относительно зоны",.1,2.0,.05,"×","Разброс 3D"],
+	["player_breath_db","Дыхание Софии",-45.0,0.0,1.0,"дБ","Звук"],
 	["casing_volume","Громкость падения гильз",-60.0,0.0,1.0,"dB","Звук"],
 	["shot_volume","Громкость выстрела",-40.0,0.0,1.0,"dB","Звук"],
 	["hit_volume","Громкость попадания",-40.0,0.0,1.0,"dB","Звук"],
@@ -354,18 +448,55 @@ const PARAMS := [
 @export var arm_durability := 50.0
 @export var leg_durability := 50.0
 
+@export_storage var models: Dictionary = {}
+@export_storage var current_model := ""
+
+func model_values() -> Dictionary:
+	var result := {"fire_mode":fire_mode}
+	for entry in SWITCHES:
+		if entry[2]!="Импакт": result[entry[0]]=get(entry[0])
+	for p in PARAMS:
+		if p[6]!="Импакт" and not p[0].begins_with("reload_normal_") and not p[0].begins_with("reload_drop_"):
+			result[p[0]]=get(p[0])
+	return result
+
+func select_model(id:String) -> void:
+	if models.is_empty():
+		for entry in preload("res://scripts/campaign/catalog.gd").WEAPONS:
+			var base := model_values()
+			base.merge(entry.values,true)
+			models[entry.id]=base
+	elif current_model!="":
+		models[current_model]=model_values()
+	current_model=id
+	apply_values(models[id])
+
 func as_dictionary() -> Dictionary:
 	var values := {}
 	for entry in SWITCHES: values[entry[0]] = get(entry[0])
 	for param in PARAMS: values[param[0]] = get(param[0])
 	values["fire_mode"] = fire_mode
+	if current_model!="":
+		values.models = models.duplicate(true)
+		values.models[current_model] = model_values()
 	return values
 func apply_values(values: Dictionary) -> void:
+	if current_model!="" and values.get("models") is Dictionary:
+		for id in models:
+			if not values.models.get(id) is Dictionary: continue
+			var clean := CoreShootingSettings.new()
+			clean.apply_values(models[id])
+			clean.apply_values(values.models[id])
+			models[id]=clean.model_values()
+		values=values.duplicate()
+		values.merge(models[current_model],true)
 	for entry in SWITCHES:
 		if values.get(entry[0]) is bool: set(entry[0],values[entry[0]])
 	for param in PARAMS:
 		var value = values.get(param[0],get(param[0]))
 		if (value is int or value is float) and is_finite(float(value)):
+			if param[0]=="wear_per_shot" and not values.has("wear_enabled") and is_equal_approx(value,.025):
+				value = .0065
 			set(param[0],clampf(float(value),param[2],param[3]))
 	_normalize()
 	var mode = values.get("fire_mode",fire_mode)
@@ -387,7 +518,8 @@ func _normalize() -> void:
 	movement_spread_full_speed = maxf(movement_spread_start_speed+1,movement_spread_full_speed)
 func save_saved(path := SAVE_PATH) -> Error:
 	var config := ConfigFile.new()
-	for key in as_dictionary(): config.set_value("shooting",key,get(key))
+	var snapshot := as_dictionary()
+	for key in snapshot: config.set_value("shooting",key,snapshot[key])
 	return config.save(path)
 func load_saved(path := SAVE_PATH) -> Error:
 	var config := ConfigFile.new()
@@ -395,8 +527,20 @@ func load_saved(path := SAVE_PATH) -> Error:
 	if result != OK: return result
 	var defaults := CoreShootingSettings.new()
 	var values := {}
-	for key in as_dictionary(): values[key] = config.get_value("shooting",key,defaults.get(key))
+	for key in as_dictionary():
+		if key=="models" and not config.has_section_key("shooting",key): continue
+		values[key] = config.get_value("shooting",key,defaults.get(key))
+	if not config.has_section_key("shooting","wear_enabled"):
+		wear_enabled = defaults.wear_enabled
+		values.erase("wear_enabled")
 	apply_values(values)
+	if current_model!="" and not values.has("models"):
+		# Legacy files shared every setting except the catalogue overrides.
+		for entry in preload("res://scripts/campaign/catalog.gd").WEAPONS:
+			var base := model_values()
+			base.merge(entry.values,true)
+			models[entry.id]=base
+		apply_values(models[current_model])
 	return OK
 func as_text() -> String:
 	var lines := PackedStringArray()

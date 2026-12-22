@@ -17,7 +17,7 @@ func run() -> void:
 	var stage = load("res://scenes/core/polygon_3d.tscn").instantiate()
 	stage.load_user_settings = false
 	root.add_child(stage)
-	var tabs: TabContainer = stage.developer.developer_mode.player_tabs
+	var tabs: TabContainer = stage.developer.developer_mode.weapon_tabs
 	var page = tabs.find_child("Повреждения 3D", false, false)
 	if page == null or page.settings != stage.anatomical_settings: failures += 1
 	print("ANATOMICAL_SETTINGS_3D failures=", failures)

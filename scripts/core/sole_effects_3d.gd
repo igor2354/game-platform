@@ -7,6 +7,7 @@ var previous := Vector3.ZERO
 var prior_velocity := Vector3.ZERO
 var grounded := false
 var travel := 0.0
+var wake_delay := 0.0
 var wet_steps := 0
 var brake_cooldown := 0.0
 var step_side := 1.0
@@ -34,6 +35,7 @@ func reset() -> void:
 	previous = stage.player.global_position
 	travel = 0
 	wet_steps = 0
+	wake_delay = 0.0
 	grounded = false
 	prior_velocity = Vector3.ZERO
 	brake_cooldown = 0
@@ -61,6 +63,14 @@ func _physics_process(dt: float) -> void:
 		effect.mesh.material_override.albedo_color.a = opacity
 	var on_floor: bool = player.is_on_floor() and not player.climbing and not player.model.death_ragdoll.active and player.health>0
 	var velocity: Vector3 = player.get_real_velocity()
+	wake_delay = maxf(0,wake_delay-dt)
+	if player.medium.depth>.08 and player.medium.kind in ["water","marsh","silt"] and player.health>0 and not player.model.death_ragdoll.active:
+		if wake_delay<=0 and (displacement>.002 or player.medium.swimming):
+			wake_delay = .18 if displacement>.002 else .55
+			var center := Vector3(point.x,player.medium.surface_y+.032,0)
+			for side in [-1,1]:
+				add_effect(center,Vector3.UP,Vector3(side*.74,0,0),.48,Color(.75,.95,1,.75),false)
+				effects.back().mesh.scale = Vector3(.28,.047,.30)*player.tuning.sole_effects_size
 	var landing := on_floor and not grounded and prior_velocity.y< -1.8
 	brake_cooldown = maxf(0,brake_cooldown-dt)
 	var braking := on_floor and grounded and brake_cooldown<=0 and absf(prior_velocity.x)>1.05 and absf(prior_velocity.x)-velocity.x*signf(prior_velocity.x)>.18
